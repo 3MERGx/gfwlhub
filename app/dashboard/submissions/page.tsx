@@ -65,6 +65,16 @@ interface ImagePreviewProps {
   label?: string;
 }
 
+function ImagePreviewPlaceholder({ message }: { message: string }) {
+  return (
+    <div className="relative mt-2 flex h-24 w-24 items-center justify-center rounded-lg border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] px-2 text-center">
+      <p className="text-[10px] leading-snug text-[rgb(var(--text-muted))]">
+        {message}
+      </p>
+    </div>
+  );
+}
+
 function ImagePreview({ imageUrl, label }: ImagePreviewProps) {
   const [imageError, setImageError] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
@@ -101,8 +111,12 @@ function ImagePreview({ imageUrl, label }: ImagePreviewProps) {
     }
   };
 
-  if (!isValidUrl(imageUrl) || imageError) {
-    return null;
+  if (!isValidUrl(imageUrl)) {
+    return <ImagePreviewPlaceholder message="Invalid image URL" />;
+  }
+
+  if (imageError) {
+    return <ImagePreviewPlaceholder message="Couldn't load image" />;
   }
 
   // Use the proxy API to avoid CORS issues

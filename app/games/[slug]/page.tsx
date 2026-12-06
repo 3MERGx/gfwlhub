@@ -249,14 +249,15 @@ By proceeding, you acknowledge and accept that all downloads are done at your ow
 
           <div className="flex flex-col md:flex-row md:items-start gap-6 mb-6">
             <div className="md:w-1/3 flex-shrink-0">
-              <GameImage
-                src={game.imageUrl}
-                alt={`${game.title} cover art`}
-                width={300}
-                height={400}
-                className="rounded-lg object-cover w-full h-auto shadow-lg"
-                priority
-              />
+              <div className="relative aspect-[3/4] w-full overflow-hidden rounded-lg bg-[rgb(var(--bg-card-alt))] shadow-lg">
+                <GameImage
+                  src={game.imageUrl}
+                  alt={`${game.title} cover art`}
+                  fill
+                  className="object-contain"
+                  priority
+                />
+              </div>
             </div>
             <div className="flex-1">
               <h1 className="text-3xl md:text-4xl font-bold text-[rgb(var(--text-primary))] mb-2">

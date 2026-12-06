@@ -115,6 +115,7 @@ export default function GameImage({
   const isRemoteUrl =
     typeof imageSrc === "string" && imageSrc.startsWith("http");
   const useNativeImg = isProxyUrl || isRemoteUrl;
+  const objectFitClass = /\bobject-/.test(className) ? "" : "object-cover";
 
   const handleError = () => {
     setImageError(true);
@@ -132,7 +133,7 @@ export default function GameImage({
         <img
           src={imageSrc}
           alt={alt}
-          className={`absolute inset-0 h-full w-full object-cover ${className}`}
+          className={`absolute inset-0 h-full w-full ${objectFitClass} ${className}`.trim()}
           loading={priority ? "eager" : "lazy"}
           referrerPolicy="no-referrer"
           onError={handleError}
@@ -147,12 +148,11 @@ export default function GameImage({
         alt={alt}
         width={width}
         height={height}
-        className={className}
+        className={`${objectFitClass} ${className}`.trim()}
         loading={priority ? "eager" : "lazy"}
         referrerPolicy="no-referrer"
         onError={handleError}
         onLoad={handleLoad}
-        style={{ width, height, objectFit: "cover" }}
       />
     );
   }
@@ -163,7 +163,7 @@ export default function GameImage({
         src={imageSrc}
         alt={alt}
         fill
-        className={`object-cover ${className}`}
+        className={`${objectFitClass} ${className}`.trim()}
         priority={priority}
         sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
         onError={handleError}

@@ -199,7 +199,7 @@ export const games: Game[] = [
     platforms: ["Windows"],
     featureEnabled: true,
     imageUrl:
-      "https://upload.wikimedia.org/wikipedia/en/thumb/7/76/Batman_Arkham_Asylum_cover.jpg/220px-Batman_Arkham_Asylum_cover.jpg",
+      "https://upload.wikimedia.org/wikipedia/en/thumb/4/42/Batman_Arkham_Asylum_Videogame_Cover.jpg/250px-Batman_Arkham_Asylum_Videogame_Cover.jpg",
     purchaseLink:
       "https://store.steampowered.com/app/35140/Batman_Arkham_Asylum_Game_of_the_Year_Edition/",
     wikiLink: "https://www.pcgamingwiki.com/wiki/Batman:_Arkham_Asylum",

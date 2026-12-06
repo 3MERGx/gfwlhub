@@ -1,11 +1,22 @@
 "use client";
 
-import { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import {
+  FormEvent,
+  KeyboardEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useRouter } from "next/navigation";
 import { FaSearch } from "react-icons/fa";
 import { Game } from "@/data/games";
 import { useDebounce } from "@/hooks/useDebounce";
+import { usePusherChannel } from "@/hooks/usePusherChannel";
+import { PUSHER_EVENTS } from "@/lib/pusher-client";
 import { ActivationBadge, StatusBadge } from "@/components/GameBadges";
+import SearchCoverThumb from "@/components/SearchCoverThumb";
 import { safeLog } from "@/lib/security";
 
 const MAX_RESULTS = 8;
@@ -35,27 +46,31 @@ export default function GameSearch({
   const [open, setOpen] = useState(false);
   const [highlightIndex, setHighlightIndex] = useState(0);
   const debouncedQuery = useDebounce(query, 200);
+  const fetchGeneration = useRef(0);
 
-  useEffect(() => {
-    let isMounted = true;
-    async function fetchGames() {
-      try {
-        const response = await fetch("/api/games");
-        if (response.ok && isMounted) {
-          const data = await response.json();
-          setGames(Array.isArray(data) ? data : []);
-        }
-      } catch (error) {
-        if (isMounted) {
-          safeLog.error("Error fetching games for search:", error);
-        }
+  const refetchGames = useCallback(async () => {
+    const generation = ++fetchGeneration.current;
+    try {
+      const response = await fetch(`/api/games?_t=${Date.now()}`, {
+        cache: "no-store",
+      });
+      if (!response.ok || generation !== fetchGeneration.current) return;
+      const data = await response.json();
+      setGames(Array.isArray(data) ? data : []);
+    } catch (error) {
+      if (generation === fetchGeneration.current) {
+        safeLog.error("Error fetching games for search:", error);
       }
     }
-    fetchGames();
-    return () => {
-      isMounted = false;
-    };
   }, []);
+
+  useEffect(() => {
+    void refetchGames();
+  }, [refetchGames]);
+
+  usePusherChannel(PUSHER_EVENTS.GAMES_UPDATED, () => {
+    void refetchGames();
+  });
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -162,6 +177,7 @@ export default function GameSearch({
             setOpen(e.target.value.trim().length > 0);
           }}
           onFocus={() => {
+            void refetchGames();
             if (matches.length > 0) setOpen(true);
           }}
           onKeyDown={handleKeyDown}
@@ -203,7 +219,7 @@ export default function GameSearch({
                   id={`${id}-option-${index}`}
                   role="option"
                   aria-selected={highlighted}
-                  className={`flex w-full min-w-0 max-w-full flex-col gap-1 overflow-hidden px-3 py-2 text-left ${
+                  className={`flex w-full min-w-0 max-w-full items-center gap-2.5 overflow-hidden px-3 py-2 text-left ${
                     highlighted
                       ? "bg-[#107c10]/15"
                       : "hover:bg-[rgb(var(--bg-card-alt))]"
@@ -211,17 +227,20 @@ export default function GameSearch({
                   onMouseEnter={() => setHighlightIndex(index)}
                   onClick={() => selectGame(game)}
                 >
-                  <span className="text-sm font-medium text-[rgb(var(--text-primary))] line-clamp-1">
-                    {game.title}
-                    {!game.featureEnabled && (
-                      <span className="ml-2 text-xs font-normal text-amber-600 dark:text-amber-400">
-                        Help Needed
-                      </span>
-                    )}
-                  </span>
-                  <span className="flex flex-wrap gap-1">
-                    <ActivationBadge type={game.activationType} />
-                    <StatusBadge status={game.status} />
+                  <SearchCoverThumb src={game.imageUrl} />
+                  <span className="flex min-w-0 flex-1 flex-col gap-1">
+                    <span className="text-sm font-medium text-[rgb(var(--text-primary))] line-clamp-1">
+                      {game.title}
+                      {!game.featureEnabled && (
+                        <span className="ml-2 text-xs font-normal text-amber-600 dark:text-amber-400">
+                          Help Needed
+                        </span>
+                      )}
+                    </span>
+                    <span className="flex flex-wrap gap-1">
+                      <ActivationBadge type={game.activationType} />
+                      <StatusBadge status={game.status} />
+                    </span>
                   </span>
                 </button>
               </li>

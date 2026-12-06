@@ -25,6 +25,7 @@ import {
   CORRECTION_FIELD_GROUPS,
   getFieldDisplayName,
 } from "@/lib/field-display";
+import CoverImagePreview from "@/components/CoverImagePreview";
 
 interface CorrectionModalProps {
   game: Game;
@@ -1647,10 +1648,14 @@ export default function CorrectionModal({
                 </p>
               )}
               {field === "imageUrl" && (
-                <p className="text-xs text-[rgb(var(--text-muted))] mt-1.5">
-                  Use a direct image URL (ending in .jpg, .png, etc.) from a
-                  reliable source like Wikipedia or official game websites.
-                </p>
+                <>
+                  <p className="text-xs text-[rgb(var(--text-muted))] mt-1.5">
+                    Use a 3:4 portrait image (e.g. 600×800 or 900×1200) from a
+                    direct URL (.jpg, .png). Wikipedia and similar hosts work
+                    best.
+                  </p>
+                  <CoverImagePreview url={newValue} />
+                </>
               )}
               {![
                 "title",

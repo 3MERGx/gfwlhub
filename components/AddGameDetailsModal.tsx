@@ -5,6 +5,7 @@ import { useRouter, usePathname } from "next/navigation";
 import { FaTimes, FaPlus, FaTrash } from "react-icons/fa";
 import { Game } from "@/data/games";
 import UrlSafetyIndicator from "@/components/UrlSafetyIndicator";
+import CoverImagePreview from "@/components/CoverImagePreview";
 import { getUrlValidationError } from "@/lib/url-validation";
 import { safeLog } from "@/lib/security";
 import { useToast } from "@/components/ui/toast-context";
@@ -682,7 +683,7 @@ export default function AddGameDetailsModal({
                   </p>
                 ) : (
                   <p className="text-xs text-[rgb(var(--text-muted))] mt-1">
-                    High-quality box art or cover image
+                    3:4 portrait cover (e.g. 600×800 or 900×1200)
                   </p>
                 )}
                 {formData.imageUrl && (
@@ -691,6 +692,7 @@ export default function AddGameDetailsModal({
                     className="mt-1"
                   />
                 )}
+                <CoverImagePreview url={formData.imageUrl} />
               </div>
             </div>
 

@@ -1,7 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { safeLog, sanitizeString, rateLimiters, getClientIdentifier } from "@/lib/security";
 import { isNsfwDomainBlocked } from "@/lib/nsfw-blacklist";
-import { expandImageUrlCandidates } from "@/lib/image-utils";
+import {
+  expandImageUrlCandidates,
+  extractOgImageFromHtml,
+  isBlockedFetchHost,
+  looksLikeDirectImageUrl,
+  wikimediaFilenameFromUrl,
+} from "@/lib/image-utils";
 
 const ALLOWED_IMAGE_CONTENT_TYPES: Record<string, string> = {
   "image/jpeg": "image/jpeg",
@@ -31,7 +37,9 @@ function fetchHeadersForImageUrl(imageUrl: string): HeadersInit {
     } else if (host.endsWith("steamgriddb.com")) {
       headers.Referer = "https://www.steamgriddb.com/";
     } else if (host.endsWith("wikimedia.org") || host.endsWith("wikipedia.org")) {
-      headers.Referer = "https://www.wikipedia.org/";
+      headers.Referer = "https://en.wikipedia.org/";
+      headers["User-Agent"] =
+        "GFWLHub/1.0 (https://gfwlhub.com; https://gfwlhub.com/contact) image-proxy";
     }
   } catch {
     // ignore
@@ -89,6 +97,7 @@ export async function GET(request: NextRequest) {
     "images.pcgamingwiki.com",
     "www.pcgamingwiki.com",
     "upload.wikimedia.org",
+    "thumb.wikimedia.org",
     "wikimedia.org",
     "images.igdb.com",
     "steamcdn-a.akamaihd.net",
@@ -114,22 +123,104 @@ export async function GET(request: NextRequest) {
     "discord.com",
     // Internet Archive (box art hosted with game dumps, e.g. *.archive.org)
     "archive.org",
+    // IGN game pages (og:image) and CDN
+    "ign.com",
+    "ignimgs.com",
   ];
 
-  const isAllowed = allowedDomains.some(
-    (domain) => hostname === domain || hostname.endsWith(`.${domain}`)
-  );
+  const isAllowedHost = (host: string) =>
+    allowedDomains.some(
+      (domain) => host === domain || host.endsWith(`.${domain}`)
+    );
 
-  if (!isAllowed) {
+  const isAllowed = isAllowedHost(hostname);
+  const canResolvePagePreview =
+    !looksLikeDirectImageUrl(sanitizedImageUrl) &&
+    !isBlockedFetchHost(hostname) &&
+    (url.protocol === "https:" || url.protocol === "http:");
+
+  if (!isAllowed && !canResolvePagePreview) {
     return NextResponse.json({ error: "Domain not allowed" }, { status: 403 });
   }
 
-    const urlCandidates = expandImageUrlCandidates(sanitizedImageUrl);
+    const urlCandidates = isAllowed
+    ? expandImageUrlCandidates(sanitizedImageUrl)
+    : [sanitizedImageUrl];
     const maxSizeBytes = 10 * 1024 * 1024; // 10MB
+    const maxHtmlBytes = 400 * 1024;
     let lastStatus = 502;
     let lastError: unknown;
+    let resolvedOgImage = false;
+    let resolvedWikiApi = false;
 
-    for (const candidateUrl of urlCandidates) {
+    const enqueueCandidate = (nextUrl: string) => {
+      if (!urlCandidates.includes(nextUrl)) {
+        urlCandidates.push(nextUrl);
+      }
+    };
+
+    const resolveOgImageFromHtml = (html: string) => {
+      if (resolvedOgImage) return;
+      const ogUrl = extractOgImageFromHtml(html);
+      if (!ogUrl) return;
+      const nsfw = isNsfwDomainBlocked(ogUrl);
+      if (nsfw.isBlocked) return;
+      try {
+        const ogHost = new URL(ogUrl).hostname.toLowerCase();
+        if (isBlockedFetchHost(ogHost) || !isAllowedHost(ogHost)) return;
+      } catch {
+        return;
+      }
+      resolvedOgImage = true;
+      enqueueCandidate(ogUrl);
+    };
+
+    async function resolveWikimediaApiUrl(): Promise<void> {
+      if (resolvedWikiApi) return;
+      resolvedWikiApi = true;
+      const filename = wikimediaFilenameFromUrl(sanitizedImageUrl);
+      if (!filename) return;
+      try {
+        const apiUrl =
+          "https://en.wikipedia.org/w/api.php?" +
+          new URLSearchParams({
+            action: "query",
+            titles: `File:${filename}`,
+            prop: "imageinfo",
+            iiprop: "url",
+            iiurlwidth: "250",
+            format: "json",
+          }).toString();
+        const apiResponse = await fetch(apiUrl, {
+          headers: {
+            "User-Agent":
+              "GFWLHub/1.0 (https://gfwlhub.com; https://gfwlhub.com/contact) image-proxy",
+            Accept: "application/json",
+          },
+        });
+        if (!apiResponse.ok) return;
+        const data = (await apiResponse.json()) as {
+          query?: {
+            pages?: Record<
+              string,
+              {
+                missing?: string;
+                imageinfo?: Array<{ thumburl?: string; url?: string }>;
+              }
+            >;
+          };
+        };
+        const page = Object.values(data.query?.pages || {})[0];
+        if (!page || page.missing !== undefined) return;
+        const resolved = page.imageinfo?.[0]?.thumburl || page.imageinfo?.[0]?.url;
+        if (resolved) enqueueCandidate(resolved.split("?")[0]);
+      } catch (error) {
+        safeLog.error("Error resolving Wikimedia file via API:", error);
+      }
+    }
+
+    for (let i = 0; i < urlCandidates.length; i++) {
+      const candidateUrl = urlCandidates[i];
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 10000);
 
@@ -143,6 +234,13 @@ export async function GET(request: NextRequest) {
 
         if (!imageResponse.ok) {
           lastStatus = imageResponse.status;
+          if (
+            lastStatus === 404 &&
+            (candidateUrl.includes("wikimedia.org") ||
+              candidateUrl.includes("wikipedia.org"))
+          ) {
+            await resolveWikimediaApiUrl();
+          }
           continue;
         }
 
@@ -154,30 +252,40 @@ export async function GET(request: NextRequest) {
           );
         }
 
-        const imageBuffer = await imageResponse.arrayBuffer();
-        if (imageBuffer.byteLength > maxSizeBytes) {
-          return NextResponse.json(
-            { error: "Image file too large. Maximum size is 10MB" },
-            { status: 413 }
-          );
-        }
-
-        const contentType = parseAllowedImageContentType(
+        const mediaType = parseAllowedImageContentType(
           imageResponse.headers.get("content-type")
         );
-        if (!contentType) {
+        if (mediaType) {
+          const imageBuffer = await imageResponse.arrayBuffer();
+          if (imageBuffer.byteLength > maxSizeBytes) {
+            return NextResponse.json(
+              { error: "Image file too large. Maximum size is 10MB" },
+              { status: 413 }
+            );
+          }
+          return new NextResponse(imageBuffer, {
+            status: 200,
+            headers: {
+              "Content-Type": mediaType,
+              "Cache-Control": "public, max-age=31536000, immutable",
+              "Access-Control-Allow-Origin": "*",
+            },
+          });
+        }
+
+        const rawContentType =
+          imageResponse.headers.get("content-type")?.toLowerCase() || "";
+        if (
+          rawContentType.includes("text/html") ||
+          rawContentType.includes("application/xhtml")
+        ) {
+          const html = (await imageResponse.text()).slice(0, maxHtmlBytes);
+          resolveOgImageFromHtml(html);
           lastStatus = 400;
           continue;
         }
 
-        return new NextResponse(imageBuffer, {
-          status: 200,
-          headers: {
-            "Content-Type": contentType,
-            "Cache-Control": "public, max-age=31536000, immutable",
-            "Access-Control-Allow-Origin": "*",
-          },
-        });
+        lastStatus = 400;
       } catch (error: unknown) {
         clearTimeout(timeoutId);
         lastError = error;
