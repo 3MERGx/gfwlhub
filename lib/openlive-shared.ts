@@ -17,7 +17,17 @@ export const OPENLIVE_FEATURES = [
 
 export type OpenLiveFeature = (typeof OPENLIVE_FEATURES)[number]["key"];
 
-export const OPENLIVE_STATUSES = [
+/** For the whole game. "unsupported" means OpenLIVE won't run it. */
+export const OPENLIVE_OVERALL_STATUSES = [
+  "works",
+  "partial",
+  "broken",
+  "unsupported",
+  "untested",
+] as const;
+
+/** For a single feature. "na" means the game doesn't have it. */
+export const OPENLIVE_FEATURE_STATUSES = [
   "works",
   "partial",
   "broken",
@@ -25,14 +35,15 @@ export const OPENLIVE_STATUSES = [
   "na",
 ] as const;
 
-export type OpenLiveStatus = (typeof OPENLIVE_STATUSES)[number];
-/** "na" only makes sense for a single feature, not for the whole game. */
-export type OpenLiveOverall = Exclude<OpenLiveStatus, "na">;
+export type OpenLiveOverall = (typeof OPENLIVE_OVERALL_STATUSES)[number];
+export type OpenLiveFeatureStatus = (typeof OPENLIVE_FEATURE_STATUSES)[number];
+export type OpenLiveStatus = OpenLiveOverall | OpenLiveFeatureStatus;
 
 export const OPENLIVE_STATUS_LABELS: Record<OpenLiveStatus, string> = {
   works: "Works",
   partial: "Partly works",
   broken: "Not working",
+  unsupported: "Not supported",
   untested: "Not tested",
   na: "Not in this game",
 };
@@ -41,7 +52,7 @@ export const OPENLIVE_NOTE_MAX = 300;
 
 export interface OpenLiveValue {
   overall: OpenLiveOverall;
-  features: Record<OpenLiveFeature, OpenLiveStatus>;
+  features: Record<OpenLiveFeature, OpenLiveFeatureStatus>;
   note: string;
 }
 
@@ -50,14 +61,20 @@ export interface OpenLiveEntry extends OpenLiveValue {
   updatedAt: string;
 }
 
-export function emptyOpenLiveFeatures(): Record<OpenLiveFeature, OpenLiveStatus> {
+export function emptyOpenLiveFeatures(): Record<
+  OpenLiveFeature,
+  OpenLiveFeatureStatus
+> {
   return Object.fromEntries(
     OPENLIVE_FEATURES.map(({ key }) => [key, "untested"])
-  ) as Record<OpenLiveFeature, OpenLiveStatus>;
+  ) as Record<OpenLiveFeature, OpenLiveFeatureStatus>;
 }
 
-const isStatus = (value: unknown): value is OpenLiveStatus =>
-  (OPENLIVE_STATUSES as readonly unknown[]).includes(value);
+const isOverall = (value: unknown): value is OpenLiveOverall =>
+  (OPENLIVE_OVERALL_STATUSES as readonly unknown[]).includes(value);
+
+const isFeatureStatus = (value: unknown): value is OpenLiveFeatureStatus =>
+  (OPENLIVE_FEATURE_STATUSES as readonly unknown[]).includes(value);
 
 /**
  * Checks a save request. `overall: "none"` means take the game off the board
@@ -72,7 +89,7 @@ export function parseOpenLiveInput(
   const { overall, features, note } = body as Record<string, unknown>;
 
   if (overall === "none") return { ok: true, value: null };
-  if (!isStatus(overall) || overall === "na") {
+  if (!isOverall(overall)) {
     return { ok: false, error: "Invalid overall status" };
   }
 
@@ -85,7 +102,7 @@ export function parseOpenLiveInput(
       if (!OPENLIVE_FEATURES.some((feature) => feature.key === key)) {
         return { ok: false, error: "Unknown feature" };
       }
-      if (!isStatus(value)) {
+      if (!isFeatureStatus(value)) {
         return { ok: false, error: "Invalid feature status" };
       }
       parsed[key as OpenLiveFeature] = value;

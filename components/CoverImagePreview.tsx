@@ -1,22 +1,25 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useDebounce } from "@/hooks/useDebounce";
 import { getCoverAspectWarning } from "@/lib/image-utils";
 
 interface CoverImagePreviewProps {
   url: string;
+  /** Holds the preview's place while there's no address. */
+  showEmpty?: boolean;
 }
 
-export default function CoverImagePreview({ url }: CoverImagePreviewProps) {
+export default function CoverImagePreview({
+  url,
+  showEmpty = false,
+}: CoverImagePreviewProps) {
   const trimmed = url.trim();
   const debouncedUrl = useDebounce(trimmed, 400);
-  const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [warning, setWarning] = useState<string | null>(null);
-
   const previewSrc = useMemo(() => {
     if (!debouncedUrl) return null;
+    // Some covers are files served by this site
+    if (/^\/(?!\/)/.test(debouncedUrl)) return debouncedUrl;
     try {
       const parsed = new URL(debouncedUrl);
       if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
@@ -28,13 +31,13 @@ export default function CoverImagePreview({ url }: CoverImagePreviewProps) {
     }
   }, [debouncedUrl]);
 
-  useEffect(() => {
-    setLoaded(false);
-    setFailed(false);
-    setWarning(null);
-  }, [previewSrc]);
-
-  if (!trimmed) return null;
+  if (!trimmed) {
+    return showEmpty ? (
+      <div className="mt-3 flex w-28 aspect-[3/4] items-center justify-center rounded-lg border border-dashed border-[rgb(var(--border-color))] px-2 text-center text-xs text-[rgb(var(--text-muted))]">
+        No cover yet
+      </div>
+    ) : null;
+  }
 
   if (!previewSrc) {
     return (
@@ -43,6 +46,16 @@ export default function CoverImagePreview({ url }: CoverImagePreviewProps) {
       </p>
     );
   }
+
+  // Keyed, so a new address starts fresh. Resetting after the fact could
+  // hide an image that had already loaded from the browser's cache.
+  return <Preview key={previewSrc} src={previewSrc} />;
+}
+
+function Preview({ src }: { src: string }) {
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [warning, setWarning] = useState<string | null>(null);
 
   return (
     <div className="mt-3 space-y-2">
@@ -58,8 +71,7 @@ export default function CoverImagePreview({ url }: CoverImagePreviewProps) {
           </p>
         )}
         <img
-          key={previewSrc}
-          src={previewSrc}
+          src={src}
           alt="Cover art preview"
           className={`absolute inset-0 h-full w-full object-contain ${
             loaded ? "opacity-100" : "opacity-0"

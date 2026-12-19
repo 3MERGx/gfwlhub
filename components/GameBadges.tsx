@@ -39,7 +39,7 @@ const PLAYABILITY_LABELS: Record<PlayabilityStatus, string> = {
   remastered_available: "Remastered Available",
 };
 
-const STATUS_LABELS: Record<SupportStatus, string> = {
+export const STATUS_LABELS: Record<SupportStatus, string> = {
   supported: "Supported",
   testing: "Testing",
   unsupported: "Unsupported",

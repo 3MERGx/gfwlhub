@@ -128,7 +128,10 @@ export default function UrlSafetyIndicator({
     return (
       <div className={`flex items-center gap-2 text-xs ${className}`}>
         <FaCheckCircle className="text-green-500" size={14} />
-        <span className="text-green-500">Safe URL</span>
+        {/* Neither result means the file itself was scanned */}
+        <span className="text-green-500">
+          {isTrustedUrl(url) ? "Trusted site" : "No known threats"}
+        </span>
       </div>
     );
   }
