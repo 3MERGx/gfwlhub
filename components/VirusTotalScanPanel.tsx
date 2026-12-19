@@ -201,7 +201,7 @@ export default function VirusTotalScanPanel({
         </div>
       ) : activeResult ? (
         <div
-          className={`p-3 bg-[rgb(var(--bg-card-alt))] rounded-lg border-l-4 space-y-2 ${
+          className={`p-3 bg-[rgb(var(--bg-card-alt))] rounded-lg border space-y-2 ${
             hasEngineCounts
               ? isClean
                 ? "border-green-500"
@@ -222,10 +222,10 @@ export default function VirusTotalScanPanel({
                     : `${flagged} of ${activeResult.total} engines flagged this URL`}
                 </p>
                 <p className="text-xs text-[rgb(var(--text-muted))]">
-                  {activeResult.malicious} malicious ·{" "}
+                  {activeResult.malicious} malicious,{" "}
                   {activeResult.suspicious} suspicious
                   {activeResult.total > 0
-                    ? ` · ${activeResult.total} engines checked`
+                    ? `, ${activeResult.total} engines checked`
                     : ""}
                 </p>
               </>

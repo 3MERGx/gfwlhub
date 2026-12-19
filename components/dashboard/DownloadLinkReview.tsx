@@ -30,7 +30,7 @@ function DownloadLinkReview({ url, children }: DownloadLinkReviewProps) {
         href={url}
         target="_blank"
         rel="noopener noreferrer"
-        className="text-sm text-[rgb(var(--color-primary))] hover:underline break-all"
+        className="text-sm text-link hover:underline break-all"
       >
         {url}
       </a>

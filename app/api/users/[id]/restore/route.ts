@@ -5,6 +5,9 @@ import { requireAdmin } from "@/lib/api-auth";
 import { revalidatePath } from "next/cache";
 import { triggerPusherEvent, PUSHER_EVENTS } from "@/lib/pusher-server";
 import { validateCSRFToken } from "@/lib/csrf";
+import { getGFWLDatabase } from "@/lib/mongodb";
+import { toObjectId } from "@/lib/mongo-sanitize";
+import { ADMIN_ACCOUNT_ERROR, mayManageAccount } from "@/lib/developers";
 
 export async function POST(
   request: NextRequest,
@@ -62,6 +65,15 @@ export async function POST(
       );
     }
 
+    const db = await getGFWLDatabase();
+    const targetId = toObjectId(sanitizedId);
+    const target = targetId
+      ? await db.collection("users").findOne({ _id: targetId })
+      : null;
+    if (target && !mayManageAccount(session.user.email, target)) {
+      return NextResponse.json({ error: ADMIN_ACCOUNT_ERROR }, { status: 403 });
+    }
+
     // Restore the user
     const restored = await restoreDeletedUser(sanitizedId, adminOverride);
 
@@ -75,6 +87,39 @@ export async function POST(
         { status: 400 }
       );
     }
+
+    // Noted on the account, like every other moderation action
+    const restoredUser = await db.collection("users").findOne({ _id: targetId! });
+    await db.collection("users").updateOne(
+      { _id: targetId! },
+      {
+        $push: {
+          moderationHistory: {
+            $each: [
+              {
+                moderatedUser: {
+                  id: sanitizedId,
+                  name: restoredUser?.name || "Unknown User",
+                },
+                moderator: {
+                  id: session.user.id,
+                  name: session.user.name || "Unknown Admin",
+                },
+                timestamp: new Date(),
+                action: "Account restored",
+                reason: adminOverride
+                  ? "Restored after the 30-day grace period"
+                  : "No reason provided",
+                previousStatus: "deleted",
+                newStatus: restoredUser?.status || "active",
+              },
+            ],
+            $position: 0,
+          },
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        } as any,
+      }
+    );
 
     // Revalidate paths
     revalidatePath("/dashboard/users");

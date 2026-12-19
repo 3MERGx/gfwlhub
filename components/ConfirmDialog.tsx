@@ -52,6 +52,7 @@ export default function ConfirmDialog({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault();
         onCancel();
       } else if (e.key === "Enter" && e.target === dialogRef.current) {
         onConfirm();
@@ -86,7 +87,7 @@ export default function ConfirmDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 dark:bg-black/80 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center modal-scrim p-4"
       onClick={onCancel}
       role="dialog"
       aria-modal="true"

@@ -15,7 +15,9 @@ import {
   FaSignInAlt,
   FaUserShield,
   FaUserCheck,
+  FaBroadcastTower,
 } from "react-icons/fa";
+import { isAccountActive } from "@/lib/account-status";
 
 export default function UserMenu() {
   const { data: session, status } = useSession();
@@ -73,7 +75,7 @@ export default function UserMenu() {
     return (
       <button
         onClick={handleSignInClick}
-        className="flex items-center gap-2 bg-white text-[#107c10] hover:bg-gray-100 px-4 py-2 rounded-md font-medium transition-colors"
+        className="flex items-center gap-2 bg-nav-fg text-[#232529] hover:bg-white px-4 py-2 rounded-md font-medium transition-colors"
       >
         <FaSignInAlt />
         <span className="hidden sm:inline">Sign In</span>
@@ -88,6 +90,9 @@ export default function UserMenu() {
     }
     if (session.user.role === "reviewer") {
       return <FaUserCheck className="text-blue-400" size={12} />;
+    }
+    if (session.user.role === "openlive") {
+      return <FaBroadcastTower className="text-emerald-400" size={12} />;
     }
     return null;
   };
@@ -108,7 +113,10 @@ export default function UserMenu() {
       {/* Avatar Button */}
       <button
         onClick={() => setIsOpen(!isOpen)}
-        className="flex items-center gap-2 focus:outline-none group"
+        className="flex items-center gap-1.5 rounded-full group focus:outline-none focus-visible:ring-2 focus-visible:ring-nav-fg"
+        aria-label={`Account menu for ${session.user.name || "user"}`}
+        aria-haspopup="true"
+        aria-expanded={isOpen}
       >
         {/* Avatar */}
         <div className="relative">
@@ -118,7 +126,7 @@ export default function UserMenu() {
               alt={session.user.name || "User"}
               width={40}
               height={40}
-              className="w-10 h-10 rounded-full border-2 border-white/20 group-hover:border-white/40 transition-colors object-cover"
+              className="w-10 h-10 rounded-full border-2 border-nav-fg/30 group-hover:border-nav-fg/60 transition-colors object-cover"
               unoptimized
               onError={(e) => {
                 // Fallback to initials if image fails to load
@@ -132,36 +140,32 @@ export default function UserMenu() {
             />
           ) : null}
           <div
-            className="w-10 h-10 rounded-full bg-gradient-to-br from-green-400 to-green-600 border-2 border-white/20 group-hover:border-white/40 transition-colors flex items-center justify-center text-white font-semibold text-sm"
+            className="w-10 h-10 rounded-full bg-[#232529] border-2 border-nav-fg/30 group-hover:border-nav-fg/60 transition-colors flex items-center justify-center text-white font-semibold text-sm"
             style={{ display: session.user.image ? "none" : "flex" }}
           >
             {getInitials()}
           </div>
           {/* Role Badge */}
           {getRoleIcon() && (
-            <div className="absolute -bottom-1 -right-1 bg-[#107c10] rounded-full p-1 border-2 border-[#107c10]">
+            <div className="absolute -bottom-1 -right-1 bg-[#232529] rounded-full p-1 border-2 border-nav">
               {getRoleIcon()}
             </div>
           )}
         </div>
 
-        {/* Name and chevron (desktop only) */}
-        <div className="hidden md:flex items-center gap-1">
-          <span className="text-white font-medium max-w-[150px] truncate">
-            {session.user.name || "User"}
-          </span>
-          <FaChevronDown
-            className={`text-white transition-transform ${
-              isOpen ? "rotate-180" : ""
-            }`}
-            size={12}
-          />
-        </div>
+        {/* Chevron (desktop only) */}
+        <FaChevronDown
+          className={`hidden md:block text-nav-fg transition-transform ${
+            isOpen ? "rotate-180" : ""
+          }`}
+          size={12}
+          aria-hidden
+        />
       </button>
 
       {/* Dropdown Menu */}
       {isOpen && (
-        <div className="absolute right-0 mt-2 w-64 bg-[rgb(var(--bg-card))] rounded-lg shadow-xl border border-[rgb(var(--border-color))] py-2 z-50 animate-fade-in">
+        <div className="absolute right-0 mt-2 w-64 bg-[rgb(var(--bg-card))] rounded-lg shadow-xl border border-[rgb(var(--border-color))] py-2 z-50 animate-menu">
           {/* User Info */}
           <div className="px-4 py-3 border-b border-[rgb(var(--border-color))]">
             <p className="text-[rgb(var(--text-primary))] font-medium truncate">
@@ -172,7 +176,9 @@ export default function UserMenu() {
               <div className="mt-2 flex items-center gap-2">
                 {getRoleIcon()}
                 <span className="text-xs text-[rgb(var(--text-secondary))] capitalize">
-                  {session.user.role}
+                  {session.user.role === "openlive"
+                    ? "OpenLIVE developer"
+                    : session.user.role}
                 </span>
               </div>
             )}
@@ -181,7 +187,8 @@ export default function UserMenu() {
           {/* Menu Items */}
           <div className="py-2">
             {(session.user.role === "reviewer" ||
-              session.user.role === "admin") && (
+              session.user.role === "admin") &&
+              isAccountActive(session.user.status) && (
               <Link
                 href="/dashboard"
                 className="flex items-center gap-3 px-4 py-2 text-[rgb(var(--text-secondary))] hover:bg-[rgb(var(--bg-card-alt))] hover:text-[rgb(var(--text-primary))] transition-colors"
@@ -191,6 +198,20 @@ export default function UserMenu() {
               >
                 <FaTachometerAlt size={16} />
                 <span>Dashboard</span>
+              </Link>
+            )}
+
+            {(session.user.role === "openlive" ||
+              session.user.role === "admin") &&
+              isAccountActive(session.user.status) && (
+              <Link
+                href="/openlive/manage"
+                className="flex items-center gap-3 px-4 py-2 text-[rgb(var(--text-secondary))] hover:bg-[rgb(var(--bg-card-alt))] hover:text-[rgb(var(--text-primary))] transition-colors"
+                onClick={() => setIsOpen(false)}
+                prefetch={false}
+              >
+                <FaBroadcastTower size={16} />
+                <span>OpenLIVE status</span>
               </Link>
             )}
 

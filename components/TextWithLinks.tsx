@@ -76,7 +76,7 @@ export default function TextWithLinks({ text, className = "" }: TextWithLinksPro
                 href={part.content}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-[#107c10] hover:text-[#0d6b0d] underline break-all"
+                className="text-link hover:text-link-hover underline break-all"
               >
                 {part.content}
               </Link>

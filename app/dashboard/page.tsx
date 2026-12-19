@@ -166,7 +166,7 @@ export default function AdminPanel() {
           <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
             <Link
               href="/leaderboard"
-              className="text-[rgb(var(--text-secondary))] hover:text-[rgb(var(--color-primary))]"
+              className="text-[rgb(var(--text-secondary))] hover:text-link"
             >
               <FaTrophy className="inline mr-1.5 mb-0.5" size={12} />
               Leaderboard
@@ -175,21 +175,21 @@ export default function AdminPanel() {
               <>
                 <Link
                   href="/dashboard/games"
-                  className="text-[rgb(var(--text-secondary))] hover:text-[rgb(var(--color-primary))]"
+                  className="text-[rgb(var(--text-secondary))] hover:text-link"
                 >
                   <FaGamepad className="inline mr-1.5 mb-0.5" size={12} />
                   Manage games
                 </Link>
                 <Link
                   href="/dashboard/audit"
-                  className="text-[rgb(var(--text-secondary))] hover:text-[rgb(var(--color-primary))]"
+                  className="text-[rgb(var(--text-secondary))] hover:text-link"
                 >
                   <FaChartBar className="inline mr-1.5 mb-0.5" size={12} />
                   Audit log
                 </Link>
                 <Link
                   href="/dashboard/moderation"
-                  className="text-[rgb(var(--text-secondary))] hover:text-[rgb(var(--color-primary))]"
+                  className="text-[rgb(var(--text-secondary))] hover:text-link"
                 >
                   Moderation log
                 </Link>

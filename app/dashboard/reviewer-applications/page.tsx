@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useMemo, useEffect, useCallback } from "react";
 import { useSession } from "next-auth/react";
 import DashboardLayout from "@/components/DashboardLayout";
 import DashboardPageHeader from "@/components/dashboard/DashboardPageHeader";
@@ -30,8 +30,14 @@ import { useDebounce } from "@/hooks/useDebounce";
 import Image from "next/image";
 import { getAvatarUrl } from "@/lib/image-utils";
 import Link from "next/link";
-import { ListSkeleton } from "@/components/ui/loading-skeleton";
+import { useEntrance } from "@/hooks/useEntrance";
+import {
+  DashboardCardsSkeleton,
+  DashboardPageSkeleton,
+} from "@/components/dashboard/DashboardSkeletons";
 import { FaChevronDown, FaChevronUp, FaExternalLinkAlt, FaSort, FaSortUp, FaSortDown } from "react-icons/fa";
+import { useListMotion } from "@/hooks/useListMotion";
+import { collapseRow } from "@/lib/motion";
 
 interface ReviewerApplication {
   id: string;
@@ -66,15 +72,13 @@ export default function ReviewerApplicationsPage() {
   const { csrfToken } = useCSRF();
 
   const [applications, setApplications] = useState<ReviewerApplication[]>([]);
-  const [filteredApplications, setFilteredApplications] = useState<
-    ReviewerApplication[]
-  >([]);
   const [statusFilter, setStatusFilter] = useState<
     "pending" | "approved" | "rejected" | "all"
   >("pending");
   const [searchQuery, setSearchQuery] = useState("");
   const [showFilters, setShowFilters] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const entrance = useEntrance(isLoading);
   const [selectedApplication, setSelectedApplication] =
     useState<ReviewerApplication | null>(null);
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
@@ -92,6 +96,7 @@ export default function ReviewerApplicationsPage() {
   const [sortBy, setSortBy] = useState<"date" | "name" | "status">("date");
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc");
   const [currentPage, setCurrentPage] = useState(1);
+  const listRef = useListMotion(currentPage);
   const itemsPerPage = 10;
 
   const debouncedSearchQuery = useDebounce(searchQuery, 300);
@@ -178,7 +183,7 @@ export default function ReviewerApplicationsPage() {
     }
   }, [applications, fetchUserStats, userStats, loadingStats]);
 
-  useEffect(() => {
+  const filteredApplications = useMemo(() => {
     let filtered = [...applications];
 
     // Apply status filter
@@ -215,9 +220,13 @@ export default function ReviewerApplicationsPage() {
       return sortOrder === "asc" ? comparison : -comparison;
     });
 
-    setFilteredApplications(filtered);
-    setCurrentPage(1); // Reset to first page when filters change
+    return filtered;
   }, [applications, statusFilter, debouncedSearchQuery, sortBy, sortOrder]);
+
+  // A new search or sort starts at page 1. New entries leave you where you are.
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [statusFilter, debouncedSearchQuery, sortBy, sortOrder]);
 
   // Pagination
   const totalPages = Math.ceil(filteredApplications.length / itemsPerPage);
@@ -225,6 +234,10 @@ export default function ReviewerApplicationsPage() {
     (currentPage - 1) * itemsPerPage,
     currentPage * itemsPerPage
   );
+
+  useEffect(() => {
+    if (totalPages > 0 && currentPage > totalPages) setCurrentPage(totalPages);
+  }, [currentPage, totalPages]);
 
   const fetchUserApplicationHistory = async (userId: string) => {
     if (userApplicationHistory[userId]) {
@@ -244,11 +257,10 @@ export default function ReviewerApplicationsPage() {
     }
   };
 
-  const fetchApplications = async (fetchAll = false) => {
+  const fetchApplications = async (background = false) => {
     try {
-      setIsLoading(true);
-      // If fetchAll is true, fetch all applications regardless of filter (for stats calculation)
-      const statusParam = fetchAll ? "" : (statusFilter === "all" ? "" : `?status=${statusFilter}`);
+      if (!background) setIsLoading(true);
+      const statusParam = statusFilter === "all" ? "" : `?status=${statusFilter}`;
       const sep = statusParam ? "&" : "?";
       const response = await fetch(
         `/api/admin/reviewer-applications${statusParam}${sep}_t=${Date.now()}`,
@@ -272,7 +284,7 @@ export default function ReviewerApplicationsPage() {
   };
 
   usePusherChannel(PUSHER_EVENTS.REVIEWER_APPLICATIONS_UPDATED, () => {
-    fetchApplications();
+    fetchApplications(true);
     fetch(`/api/admin/reviewer-applications?_t=${Date.now()}`, { cache: "no-store" })
       .then((res) => res.json())
       .then((data) => {
@@ -285,7 +297,7 @@ export default function ReviewerApplicationsPage() {
 
   useEffect(() => {
     const onFocus = () => {
-      fetchApplications();
+      fetchApplications(true);
       fetch(`/api/admin/reviewer-applications?_t=${Date.now()}`, { cache: "no-store" })
         .then((res) => res.json())
         .then((data) => {
@@ -295,7 +307,9 @@ export default function ReviewerApplicationsPage() {
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, []);
+    // Re-attached when the filter changes, so it reloads what's being shown
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [statusFilter]);
 
   const handleApprove = (application: ReviewerApplication) => {
     setSelectedApplication(application);
@@ -339,8 +353,16 @@ export default function ReviewerApplicationsPage() {
         ? "Application approved successfully! The user has been promoted to reviewer and will need to sign in again to access their new permissions."
         : "Application rejected successfully!";
 
+      // In the pending list the row leaves, so close first and let it collapse.
+      let row;
+      if (statusFilter === "pending") {
+        setShowConfirmDialog(false);
+        row = await collapseRow(selectedApplication.id);
+      }
+
       // Refetch first so list and stats update before closing dialog
-      await fetchApplications();
+      await fetchApplications(true);
+      row?.restoreIfStillThere();
       const statsResponse = await fetch(`/api/admin/reviewer-applications?_t=${Date.now()}`, {
         cache: "no-store",
       });
@@ -374,9 +396,13 @@ export default function ReviewerApplicationsPage() {
   if (!session) {
     return (
       <DashboardLayout requireRole="admin">
-        <div className="p-6">
-          <ListSkeleton items={5} />
-        </div>
+        <DashboardPageSkeleton
+          title="Reviewer Applications"
+          subtitle="Review community applications for reviewer access"
+          counts={["Total", "Pending", "Approved", "Rejected"]}
+        >
+          <DashboardCardsSkeleton />
+        </DashboardPageSkeleton>
       </DashboardLayout>
     );
   }
@@ -507,6 +533,7 @@ export default function ReviewerApplicationsPage() {
         />
 
         <QueueCounts
+          loading={isLoading}
           items={[
             { label: "Total", value: stats.total },
             { label: "Pending", value: stats.pending, tone: "warning" },
@@ -517,7 +544,7 @@ export default function ReviewerApplicationsPage() {
 
         {/* Applications List */}
         {isLoading ? (
-          <ListSkeleton items={5} />
+          <DashboardCardsSkeleton />
         ) : filteredApplications.length === 0 ? (
           <DashboardEmptyState
             title={
@@ -543,7 +570,7 @@ export default function ReviewerApplicationsPage() {
           />
         ) : (
           <>
-            <div className="space-y-4">
+            <div ref={listRef} className={`space-y-4 ${entrance}`}>
               {paginatedApplications.map((application) => {
                 const isExpanded = expandedApplicationId === application.id;
                 const showHistory = expandedHistoryUserId === application.userId;
@@ -554,6 +581,7 @@ export default function ReviewerApplicationsPage() {
               return (
                 <div
                   key={application.id}
+                  data-flip={application.id}
                   className="dashboard-surface overflow-hidden"
                 >
                   {/* Header - Always Visible */}
@@ -581,7 +609,7 @@ export default function ReviewerApplicationsPage() {
                               }}
                             />
                             <div
-                              className="avatar-fallback w-12 h-12 rounded-full bg-gradient-to-br from-[#107c10] to-[#0d6b0d] flex items-center justify-center text-white font-bold text-sm"
+                              className="avatar-fallback w-12 h-12 rounded-full bg-gradient-to-br from-olive to-olive-hover flex items-center justify-center text-white font-bold text-sm"
                               style={{ display: "none", position: "absolute", top: 0, left: 0 }}
                             >
                               {(application.userName || "U").charAt(0).toUpperCase()}
@@ -602,13 +630,13 @@ export default function ReviewerApplicationsPage() {
                           <div className="flex flex-wrap gap-2 mt-1">
                             <Link
                               href={`/profile/${application.userId}`}
-                              className="text-sm text-[#107c10] hover:underline inline-flex items-center gap-1"
+                              className="text-sm text-link hover:underline inline-flex items-center gap-1"
                             >
                               View Profile <FaExternalLinkAlt size={10} />
                             </Link>
                             <Link
                               href={`/dashboard/submissions?userId=${encodeURIComponent(application.userId)}${application.userName ? `&userName=${encodeURIComponent(application.userName)}` : ""}`}
-                              className="text-sm text-[#107c10] hover:underline inline-flex items-center gap-1"
+                              className="text-sm text-link hover:underline inline-flex items-center gap-1"
                             >
                               View Corrections <FaExternalLinkAlt size={10} />
                             </Link>
@@ -685,7 +713,8 @@ export default function ReviewerApplicationsPage() {
 
                   {/* Application Details - Collapsible */}
                   {isExpanded && (
-                    <div className="mb-4 space-y-4 border-t border-[rgb(var(--border-color))] pt-4 px-4 sm:px-6">
+                    <div className="animate-expand"><div>
+<div className="mb-4 space-y-4 border-t border-[rgb(var(--border-color))] pt-4 px-4 sm:px-6">
                     <div>
                       <h4 className="text-sm font-semibold text-[rgb(var(--text-primary))] mb-2">
                         Motivation:
@@ -835,7 +864,7 @@ export default function ReviewerApplicationsPage() {
                         <div className="flex flex-col sm:flex-row gap-3 pt-2">
                           <button
                             onClick={() => handleApprove(application)}
-                            className="flex-1 min-h-[44px] bg-green-600 hover:bg-green-700 text-white font-semibold py-2 px-4 rounded-lg transition-colors flex items-center justify-center gap-2 touch-manipulation"
+                            className="flex-1 min-h-[44px] bg-olive hover:bg-olive-hover text-white font-semibold py-2 px-4 rounded-lg transition-colors flex items-center justify-center gap-2 touch-manipulation"
                           >
                             <FaCheck />
                             Approve
@@ -850,6 +879,7 @@ export default function ReviewerApplicationsPage() {
                         </div>
                       )}
                     </div>
+</div></div>
                   )}
                 </div>
               );
@@ -882,7 +912,7 @@ export default function ReviewerApplicationsPage() {
 
         {/* Admin Notes Dialog */}
         {showConfirmDialog && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="fixed inset-0 z-50 flex items-center justify-center modal-scrim p-4">
             <div className="bg-[rgb(var(--bg-card))] rounded-lg max-w-md w-full border border-[rgb(var(--border-color))] shadow-xl p-6">
               <h3 className="text-lg font-bold text-[rgb(var(--text-primary))] mb-2">
                 {confirmAction === "approve"
@@ -912,7 +942,7 @@ export default function ReviewerApplicationsPage() {
                   value={adminNotes}
                   onChange={(e) => setAdminNotes(e.target.value)}
                   rows={3}
-                  className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-3 py-2 border border-[rgb(var(--border-color))] focus:outline-none focus:ring-2 focus:ring-[#107c10]"
+                  className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-3 py-2 border border-[rgb(var(--border-color))] focus:outline-none focus:ring-2 focus:ring-link"
                   placeholder="Add any notes about this decision..."
                   maxLength={1000}
                 />
@@ -933,7 +963,7 @@ export default function ReviewerApplicationsPage() {
                   onClick={confirmActionHandler}
                   className={`flex-1 px-4 py-2 rounded-lg transition-colors ${
                     confirmAction === "approve"
-                      ? "bg-green-600 hover:bg-green-700 text-white"
+                      ? "bg-olive hover:bg-olive-hover text-white"
                       : "bg-red-600 hover:bg-red-700 text-white"
                   }`}
                 >

@@ -2,12 +2,20 @@ import { NextRequest, NextResponse } from "next/server";
 import { getGFWLDatabase } from "@/lib/mongodb";
 import { canManageUsers, deleteUserAndAnonymizeContent } from "@/lib/crowdsource-service-mongodb";
 import { toObjectId } from "@/lib/mongo-sanitize";
+import { countSuperseded } from "@/lib/superseded-counts";
 import { safeLog, sanitizeString, rateLimiters, getClientIdentifier } from "@/lib/security";
 import { parseEnum, parseIsoDateInRange } from "@/lib/request-validation";
 import { revalidatePath } from "next/cache";
 import { validateCSRFToken } from "@/lib/csrf";
 import { triggerPusherEvent, PUSHER_EVENTS } from "@/lib/pusher-server";
 import { requireAdmin, requireSession } from "@/lib/api-auth";
+import { effectiveStatus } from "@/lib/account-status";
+import {
+  ADMIN_ACCOUNT_ERROR,
+  isDeveloperEmail,
+  mayManageAccount,
+} from "@/lib/developers";
+import { setSignInBan } from "@/lib/crowdsource-service-mongodb";
 
 // GET - Get user by ID
 export async function GET(
@@ -54,13 +62,19 @@ export async function GET(
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    const showStatistics =
-      isOwner || isAdmin || user.settings?.showStatistics !== false;
+    // Totals always show; "Show Recent Activity" only covers the list, which
+    // /activity serves
+    const supersededCount =
+      (await countSuperseded(db, sanitizedId)).get(sanitizedId) ?? 0;
 
     const publicSettings = {
       publicProfile: user.settings?.publicProfile ?? true,
       showStatistics: user.settings?.showStatistics ?? true,
     };
+
+    // Suspensions and blocks are between the account and the admins
+    const accountStatus = effectiveStatus(user);
+    const showStatus = isOwner || isAdmin || accountStatus === "deleted";
 
     return NextResponse.json(
       {
@@ -68,16 +82,14 @@ export async function GET(
         name: user.name,
         avatar: user.image,
         role: user.role || "user",
-        status: user.status || "active",
+        status: showStatus ? accountStatus : undefined,
+        deletedAt: accountStatus === "deleted" ? user.deletedAt : undefined,
         createdAt: user.createdAt || new Date(),
         settings: isOwner || isAdmin ? (user.settings || publicSettings) : publicSettings,
-        ...(showStatistics
-          ? {
-              submissionsCount: user.submissionsCount || 0,
-              approvedCount: user.approvedCount || 0,
-              rejectedCount: user.rejectedCount || 0,
-            }
-          : {}),
+        submissionsCount: user.submissionsCount || 0,
+        approvedCount: user.approvedCount || 0,
+        rejectedCount: user.rejectedCount || 0,
+        supersededCount,
         ...(isOwner || isAdmin
           ? {
               email: user.email,
@@ -140,7 +152,7 @@ export async function PATCH(
     // Sanitize inputs
     const sanitizedId = sanitizeString(String(id || ""), 50);
     const sanitizedRole = role
-      ? parseEnum(role, ["user", "reviewer", "admin"] as const, 50)
+      ? parseEnum(role, ["user", "openlive", "reviewer", "admin"] as const, 50)
       : undefined;
     const sanitizedStatus = status
       ? parseEnum(
@@ -184,36 +196,27 @@ export async function PATCH(
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
-    // Security: Only developers can change admin roles
-    // Regular admins cannot change other admins' roles or promote to admin
-    if (sanitizedRole) {
-      const isDeveloper = (() => {
-        const devEmails =
-          process.env.DEVELOPER_EMAILS?.split(",").map((e) => e.trim()) || [];
-        return session.user.email && devEmails.includes(session.user.email);
-      })();
+    // A deleted account only comes back through Restore, which undoes all of it
+    if (user.status === "deleted") {
+      return NextResponse.json(
+        { error: "This account is deleted. Use Restore Account instead." },
+        { status: 400 }
+      );
+    }
 
-      // If target user is admin, only developers can change their role
-      if (user.role === "admin" && !isDeveloper) {
-        return NextResponse.json(
-          {
-            error:
-              "Only developers can change admin roles. Regular admins cannot modify other admins.",
-          },
-          { status: 403 }
-        );
-      }
+    // Covers status as well as role: blocking an admin removes their powers too
+    if (!mayManageAccount(session.user.email, user)) {
+      return NextResponse.json({ error: ADMIN_ACCOUNT_ERROR }, { status: 403 });
+    }
 
-      // If promoting to admin, only developers can do this
-      if (sanitizedRole === "admin" && !isDeveloper) {
-        return NextResponse.json(
-          {
-            error:
-              "Only developers can promote users to admin. Regular admins can only promote to reviewer.",
-          },
-          { status: 403 }
-        );
-      }
+    if (sanitizedRole === "admin" && !isDeveloperEmail(session.user.email)) {
+      return NextResponse.json(
+        {
+          error:
+            "Only developers can promote users to admin. Regular admins can assign the other roles.",
+        },
+        { status: 403 }
+      );
     }
 
     // Build update object
@@ -228,14 +231,6 @@ export async function PATCH(
     if (sanitizedStatus) {
       updateData.status = sanitizedStatus;
 
-      // If setting to active or restricted, remove suspendedUntil
-      if (sanitizedStatus === "active" || sanitizedStatus === "restricted") {
-        await usersCollection.updateOne(
-          { _id: objectId },
-          { $unset: { suspendedUntil: "" } }
-        );
-      }
-
       // If suspending, set the suspendedUntil date
       if (sanitizedStatus === "suspended" && suspendedUntil) {
         const parsedUntil = parseIsoDateInRange(suspendedUntil);
@@ -247,6 +242,14 @@ export async function PATCH(
         }
         updateData.suspendedUntil = parsedUntil;
       }
+
+      // Otherwise drop any old end date, or it would cut a new suspension short
+      if (!updateData.suspendedUntil) {
+        await usersCollection.updateOne(
+          { _id: objectId },
+          { $unset: { suspendedUntil: "" } }
+        );
+      }
     }
 
     // Update user
@@ -254,6 +257,15 @@ export async function PATCH(
       { _id: objectId },
       { $set: updateData }
     );
+
+    // A permanent ban also lists the sign-in; any other status takes it off
+    if (sanitizedStatus) {
+      await setSignInBan(user, sanitizedStatus === "blocked", {
+        id: session.user.id,
+        name: session.user.name || "Unknown Admin",
+        reason: sanitizedModerationReason || "No reason provided",
+      });
+    }
 
     // Create moderation log entry if status or role changed
     if (sanitizedStatus || sanitizedRole) {
@@ -275,7 +287,7 @@ export async function PATCH(
         reason: sanitizedModerationReason || "No reason provided",
         previousRole: sanitizedRole ? user.role : undefined,
         newRole: sanitizedRole || undefined,
-        previousStatus: sanitizedStatus ? user.status : undefined,
+        previousStatus: sanitizedStatus ? effectiveStatus(user) : undefined,
         newStatus: sanitizedStatus || undefined,
       };
 

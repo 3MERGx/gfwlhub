@@ -13,33 +13,39 @@ import DashboardPageHeader from "@/components/dashboard/DashboardPageHeader";
 import UserAvatar from "@/components/UserAvatar";
 import { safeLog } from "@/lib/security";
 import { useDebounce } from "@/hooks/useDebounce";
+import { compareContributors } from "@/lib/leaderboard";
 import type { LeaderboardUser, SortField, SortOrder } from "@/types/leaderboard";
 import {
   FaTrophy,
   FaMedal,
   FaSearch,
-  FaUser,
-  FaCheckCircle,
   FaSortAmountDown,
   FaSortAmountUp,
-  FaChartLine,
   FaUsers,
   FaUserShield,
   FaUserCheck,
   FaTimes,
   FaRedo,
 } from "react-icons/fa";
+import { useListMotion } from "@/hooks/useListMotion";
+import CountUp from "@/components/motion/CountUp";
+
+/** Direction a column starts in when first chosen. */
+const defaultOrder = (field: SortField): SortOrder =>
+  field === "rank" || field === "name" ? "asc" : "desc";
 
 export default function LeaderboardPage() {
   const [users, setUsers] = useState<LeaderboardUser[]>([]);
   const [filteredUsers, setFilteredUsers] = useState<LeaderboardUser[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
-  const [sortField, setSortField] = useState<SortField>("approvalRate");
+  const [sortField, setSortField] = useState<SortField>("approved");
   const [sortOrder, setSortOrder] = useState<SortOrder>("desc");
   const [roleFilter, setRoleFilter] = useState<string>("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
+  const tableRef = useListMotion(currentPage);
+  const cardsRef = useListMotion(currentPage);
   const ITEMS_PER_PAGE = 50;
 
   // Pagination
@@ -51,7 +57,7 @@ export default function LeaderboardPage() {
   const clearFilters = () => {
     setSearchQuery("");
     setRoleFilter("all");
-    setSortField("approvalRate");
+    setSortField("approved");
     setSortOrder("desc");
   };
 
@@ -67,18 +73,9 @@ export default function LeaderboardPage() {
       if (response.ok) {
         const data = await response.json();
 
-        const sortedData = [...data].sort((a: LeaderboardUser, b: LeaderboardUser) => {
-          const rateDiff = b.approvalRate - a.approvalRate;
-          if (Math.abs(rateDiff) > 0.01) {
-            return rateDiff;
-          }
-          return b.submissionsCount - a.submissionsCount;
-        });
-
-        const rankedData = sortedData.map((user: LeaderboardUser, index: number) => ({
-          ...user,
-          rank: index + 1,
-        }));
+        const rankedData = [...(data as LeaderboardUser[])]
+          .sort(compareContributors)
+          .map((user, index) => ({ ...user, rank: index + 1 }));
 
         setUsers(rankedData);
         setFilteredUsers(rankedData);
@@ -106,19 +103,9 @@ export default function LeaderboardPage() {
       filtered = filtered.filter((user) => user.role === roleFilter);
       
       // Recalculate ranks for the filtered group
-      const sortedForRanking = [...filtered].sort((a, b) => {
-        const rateDiff = b.approvalRate - a.approvalRate;
-        if (Math.abs(rateDiff) > 0.01) {
-          return rateDiff;
-        }
-        return b.submissionsCount - a.submissionsCount;
-      });
-      
-      // Assign new ranks based on filtered group
-      filtered = sortedForRanking.map((user, index) => ({
-        ...user,
-        rank: index + 1,
-      }));
+      filtered = filtered
+        .sort(compareContributors)
+        .map((user, index) => ({ ...user, rank: index + 1 }));
     }
     // If role filter is "all", use original ranks from users array
 
@@ -132,7 +119,7 @@ export default function LeaderboardPage() {
     // Apply sorting (but keep rank from role filter)
     filtered.sort((a, b) => {
       let comparison = 0;
-      
+
       switch (sortField) {
         case "rank":
           comparison = a.rank - b.rank;
@@ -141,17 +128,18 @@ export default function LeaderboardPage() {
           comparison = a.name.localeCompare(b.name);
           break;
         case "submissions":
-          comparison = b.submissionsCount - a.submissionsCount;
+          comparison = a.submissionsCount - b.submissionsCount;
           break;
         case "approved":
-          comparison = b.approvedCount - a.approvedCount;
+          comparison = a.approvedCount - b.approvedCount;
           break;
         case "approvalRate":
-          comparison = b.approvalRate - a.approvalRate;
+          comparison = a.approvalRate - b.approvalRate;
           break;
       }
 
-      return sortOrder === "asc" ? -comparison : comparison;
+      // Ties always list the better rank first.
+      return (sortOrder === "asc" ? comparison : -comparison) || a.rank - b.rank;
     });
 
     setFilteredUsers(filtered);
@@ -163,7 +151,7 @@ export default function LeaderboardPage() {
       setSortOrder(sortOrder === "asc" ? "desc" : "asc");
     } else {
       setSortField(field);
-      setSortOrder(field === "rank" ? "asc" : "desc");
+      setSortOrder(defaultOrder(field));
     }
   };
 
@@ -181,15 +169,19 @@ export default function LeaderboardPage() {
     return "bg-gray-700/20 text-gray-400 border-gray-700/40";
   };
 
-  const getRoleIcon = (role: string) => {
-    switch (role) {
-      case "admin":
-        return <FaUserShield className="text-red-500" size={16} />;
-      case "reviewer":
-        return <FaUserCheck className="text-blue-500" size={16} />;
-      default:
-        return <FaUser className="text-gray-500" size={16} />;
-    }
+  const getRoleTag = (role: string) => {
+    if (role !== "admin" && role !== "reviewer") return null;
+    const Icon = role === "admin" ? FaUserShield : FaUserCheck;
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 rounded border border-[rgb(var(--border-color))] px-1.5 py-0.5 text-xs font-medium text-[rgb(var(--text-secondary))]">
+        <Icon
+          size={11}
+          className={role === "admin" ? "text-red-500" : "text-blue-500"}
+          aria-hidden
+        />
+        {role === "admin" ? "Admin" : "Reviewer"}
+      </span>
+    );
   };
 
   const SortableHeader = ({
@@ -235,7 +227,7 @@ export default function LeaderboardPage() {
           <button
             type="button"
             onClick={() => fetchLeaderboard()}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-[#107c10] text-white rounded-lg hover:opacity-90 transition-opacity"
+            className="inline-flex items-center gap-2 px-4 py-2 bg-olive text-white rounded-lg hover:opacity-90 transition-opacity"
             aria-label="Retry loading leaderboard"
           >
             <FaRedo size={16} />
@@ -251,7 +243,7 @@ export default function LeaderboardPage() {
       <div className="container mx-auto px-4 py-8">
         <div className="flex items-center justify-center min-h-[400px]">
           <div className="text-center">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-[#107c10] mx-auto mb-4"></div>
+            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-link mx-auto mb-4"></div>
             <p className="text-[rgb(var(--text-secondary))]">Loading leaderboard...</p>
           </div>
         </div>
@@ -264,26 +256,27 @@ export default function LeaderboardPage() {
       <div className="max-w-7xl mx-auto">
           <DashboardPageHeader
             title="Community Leaderboard"
-            subtitle="Top contributors ranked by approval rate and submission count"
+            subtitle="Top contributors ranked by approved submissions"
             icon={<FaTrophy className="text-yellow-400" size={24} />}
           />
 
-          {/* Search and Filters */}
-          <div className="bg-[rgb(var(--bg-card))] rounded-lg p-3 sm:p-4 mb-4 sm:mb-6 border border-[rgb(var(--border-color))]">
-            {/* Search Bar */}
-            <div className="relative mb-3 sm:mb-4">
-              <FaSearch className="absolute left-3 top-1/2 transform -translate-y-1/2 text-[rgb(var(--text-muted))]" />
+          {/* Search and Filters: one row from small screens up */}
+          <div className="flex flex-col sm:flex-row gap-2 sm:gap-3 mb-3">
+            <div className="relative flex-1 min-w-0">
+              <FaSearch className="absolute left-3 top-1/2 transform -translate-y-1/2 text-[rgb(var(--text-muted))]" aria-hidden />
               <input
                 type="text"
                 placeholder="Search by name..."
+                aria-label="Search contributors by name"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-10 pr-10 py-2.5 sm:py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-[#107c10] focus:outline-none text-sm sm:text-base"
+                className="w-full h-11 pl-10 pr-11 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-link focus:outline-none text-sm sm:text-base"
               />
               {(searchQuery || roleFilter !== "all") && (
                 <button
+                  type="button"
                   onClick={clearFilters}
-                  className="absolute right-3 top-1/2 transform -translate-y-1/2 text-[rgb(var(--text-secondary))] hover:text-[rgb(var(--text-primary))] transition-colors p-2 touch-manipulation"
+                  className="absolute right-1 top-1/2 transform -translate-y-1/2 text-[rgb(var(--text-secondary))] hover:text-[rgb(var(--text-primary))] transition-colors p-3 touch-manipulation"
                   title="Clear filters"
                   aria-label="Clear filters"
                 >
@@ -292,10 +285,9 @@ export default function LeaderboardPage() {
               )}
             </div>
 
-            {/* Filters */}
-            <div className="flex flex-col sm:flex-row gap-3">
+            <div className="flex gap-2 sm:gap-3">
               <Select value={roleFilter} onValueChange={setRoleFilter}>
-                <SelectTrigger className="flex-1 min-w-0 text-sm sm:text-base">
+                <SelectTrigger aria-label="Filter by role" className="flex-1 min-w-0 sm:w-40 data-[size=default]:h-11">
                   <SelectValue placeholder="All Roles" />
                 </SelectTrigger>
                 <SelectContent>
@@ -305,80 +297,43 @@ export default function LeaderboardPage() {
                   <SelectItem value="admin">Admins</SelectItem>
                 </SelectContent>
               </Select>
+
+              {/* The desktop table sorts from its headers instead */}
+              <Select
+                value={sortField === "rank" ? "approved" : sortField}
+                onValueChange={(value) => {
+                  setSortField(value as SortField);
+                  setSortOrder(defaultOrder(value as SortField));
+                }}
+              >
+                <SelectTrigger aria-label="Sort by" className="flex-1 min-w-0 sm:w-48 lg:hidden data-[size=default]:h-11">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="approved">Most approved</SelectItem>
+                  <SelectItem value="approvalRate">Approval rate</SelectItem>
+                  <SelectItem value="submissions">Most submissions</SelectItem>
+                  <SelectItem value="name">Name (A to Z)</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           </div>
 
-          {/* Stats Overview - aligned with current filter */}
-          <div className="space-y-3 sm:space-y-4 mb-4 sm:mb-6">
-            {/* Total Contributors - Full width on small/medium, part of grid on large */}
-            <div className="md:hidden bg-[rgb(var(--bg-card))] rounded-lg p-3 sm:p-4 border border-[rgb(var(--border-color))]">
-              <div className="flex items-center gap-2 text-[rgb(var(--text-secondary))] text-xs sm:text-sm mb-1">
-                <FaUsers size={14} />
-                <span>Total Contributors{isFiltered ? " (filtered)" : ""}</span>
-              </div>
-              <p className="text-xl sm:text-2xl font-bold text-[rgb(var(--text-primary))]">{filteredUsers.length}</p>
-            </div>
-
-            {/* Total Submissions and Approved - Same row on small/medium */}
-            <div className="grid grid-cols-2 md:hidden gap-3 sm:gap-4">
-              <div className="bg-[rgb(var(--bg-card))] rounded-lg p-3 sm:p-4 border border-[rgb(var(--border-color))]">
-                <div className="flex items-center gap-2 text-[rgb(var(--text-secondary))] text-xs sm:text-sm mb-1">
-                  <FaChartLine size={14} />
-                  <span>Total Submissions</span>
-                </div>
-                <p className="text-xl sm:text-2xl font-bold text-[rgb(var(--text-primary))]">
-                  {filteredUsers.reduce((sum, user) => sum + user.submissionsCount, 0)}
-                </p>
-              </div>
-
-              <div className="bg-[rgb(var(--bg-card))] rounded-lg p-3 sm:p-4 border border-[rgb(var(--border-color))]">
-                <div className="flex items-center gap-2 text-green-500 text-xs sm:text-sm mb-1">
-                  <FaCheckCircle size={14} />
-                  <span>Approved</span>
-                </div>
-                <p className="text-xl sm:text-2xl font-bold text-green-500">
-                  {filteredUsers.reduce((sum, user) => sum + user.approvedCount, 0)}
-                </p>
-              </div>
-            </div>
-
-            {/* Desktop layout - 3 columns */}
-            <div className="hidden md:grid md:grid-cols-3 gap-3 sm:gap-4">
-              <div className="bg-[rgb(var(--bg-card))] rounded-lg p-3 sm:p-4 border border-[rgb(var(--border-color))]">
-                <div className="flex items-center gap-2 text-[rgb(var(--text-secondary))] text-xs sm:text-sm mb-1">
-                  <FaUsers size={14} />
-                  <span>Total Contributors{isFiltered ? " (filtered)" : ""}</span>
-                </div>
-                <p className="text-xl sm:text-2xl font-bold text-[rgb(var(--text-primary))]">{filteredUsers.length}</p>
-              </div>
-
-              <div className="bg-[rgb(var(--bg-card))] rounded-lg p-3 sm:p-4 border border-[rgb(var(--border-color))]">
-                <div className="flex items-center gap-2 text-[rgb(var(--text-secondary))] text-xs sm:text-sm mb-1">
-                  <FaChartLine size={14} />
-                  <span>Total Submissions</span>
-                </div>
-                <p className="text-xl sm:text-2xl font-bold text-[rgb(var(--text-primary))]">
-                  {filteredUsers.reduce((sum, user) => sum + user.submissionsCount, 0)}
-                </p>
-              </div>
-
-              <div className="bg-[rgb(var(--bg-card))] rounded-lg p-3 sm:p-4 border border-[rgb(var(--border-color))]">
-                <div className="flex items-center gap-2 text-green-500 text-xs sm:text-sm mb-1">
-                  <FaCheckCircle size={14} />
-                  <span>Approved</span>
-                </div>
-                <p className="text-xl sm:text-2xl font-bold text-green-500">
-                  {filteredUsers.reduce((sum, user) => sum + user.approvedCount, 0)}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Results Count */}
-          <div className="text-[rgb(var(--text-secondary))] text-xs sm:text-sm mb-3 sm:mb-4">
-            Showing {startIndex + 1}-{Math.min(endIndex, filteredUsers.length)} of {filteredUsers.length} contributors
-            {filteredUsers.length !== users.length && ` (filtered from ${users.length} total)`}
-          </div>
+          {/* Totals for the current filter */}
+          <p className="text-sm text-[rgb(var(--text-secondary))] mb-3">
+            <span className="font-semibold text-[rgb(var(--text-primary))]"><CountUp value={filteredUsers.length} /></span>
+            {isFiltered ? ` of ${users.length}` : ""} contributors
+            {" · "}
+            <span className="font-semibold text-[rgb(var(--text-primary))]"><CountUp value={filteredUsers.reduce((sum, user) => sum + user.submissionsCount, 0)} /></span> submissions
+            {" · "}
+            <span className="font-semibold text-[rgb(var(--text-primary))]"><CountUp value={filteredUsers.reduce((sum, user) => sum + user.approvedCount, 0)} /></span> approved
+            {filteredUsers.some((user) => user.supersededCount > 0) && (
+              <>
+                {" · "}
+                <span className="font-semibold text-[rgb(var(--text-primary))]"><CountUp value={filteredUsers.reduce((sum, user) => sum + (user.supersededCount || 0), 0)} /></span> superseded
+              </>
+            )}
+          </p>
 
           {/* Desktop Table (hidden on mobile) */}
           <div className="hidden lg:block bg-[rgb(var(--bg-card))] rounded-xl border border-[rgb(var(--border-color))] overflow-hidden shadow-2xl">
@@ -402,7 +357,7 @@ export default function LeaderboardPage() {
             </div>
 
             {/* Table Rows */}
-            <div className="divide-y divide-[rgb(var(--border-color))]">
+            <div ref={tableRef} className="divide-y divide-[rgb(var(--border-color))]">
               {paginatedUsers.length === 0 ? (
                 <div className="p-12 text-center text-[rgb(var(--text-secondary))]">
                   <FaUsers size={48} className="mx-auto mb-4 text-[rgb(var(--text-muted))]" />
@@ -414,6 +369,7 @@ export default function LeaderboardPage() {
                   return (
                     <div
                       key={user.id}
+                      data-flip={user.id}
                       className="grid grid-cols-10 gap-4 px-6 py-4 hover:bg-[rgb(var(--bg-card-alt))] transition-all duration-200 group"
                     >
                       {/* Rank */}
@@ -430,29 +386,34 @@ export default function LeaderboardPage() {
                           name={user.name}
                           src={user.avatar}
                           size={40}
-                          className="ring-2 ring-[rgb(var(--border-color))] group-hover:ring-[#107c10]/30 transition-all"
+                          className="ring-2 ring-[rgb(var(--border-color))] group-hover:ring-link/30 transition-all"
                         />
                         <div className="flex-1 min-w-0 flex items-center gap-2">
                           <Link
                             href={`/profile/${user.id}`}
-                            className="text-[rgb(var(--text-primary))] font-semibold text-sm hover:text-[#107c10] transition-colors truncate"
+                            className="text-[rgb(var(--text-primary))] font-semibold text-sm hover:text-link transition-colors truncate"
                           >
                             {user.name}
                           </Link>
-                          {getRoleIcon(user.role)}
+                          {getRoleTag(user.role)}
                         </div>
                       </div>
 
                       {/* Submissions */}
-                      <div className="col-span-2 flex items-center justify-center">
-                        <span className="text-base font-bold text-[rgb(var(--text-primary))] bg-[#107c10]/10 px-4 py-1.5 rounded-md">
+                      <div className="col-span-2 flex flex-col items-center justify-center">
+                        <span className="text-base font-bold text-[rgb(var(--text-primary))] bg-olive/10 px-4 py-1.5 rounded-md">
                           {user.submissionsCount}
                         </span>
+                        {user.supersededCount > 0 && (
+                          <span className="mt-1 text-xs text-[rgb(var(--text-secondary))]">
+                            {user.supersededCount} superseded
+                          </span>
+                        )}
                       </div>
 
                       {/* Approved */}
                       <div className="col-span-2 flex items-center justify-center">
-                        <span className="text-base font-bold text-green-500">
+                        <span className="text-base font-bold text-link">
                           {user.approvedCount}
                         </span>
                       </div>
@@ -476,9 +437,9 @@ export default function LeaderboardPage() {
                               </div>
                               <div className="w-24 bg-[rgb(var(--bg-card-alt))] rounded-full h-2 overflow-hidden">
                                 <div
-                                  className={`h-full transition-all ${
+                                  className={`animate-fill h-full transition-all ${
                                     user.approvalRate >= 75
-                                      ? "bg-green-500"
+                                      ? "bg-link"
                                       : user.approvalRate >= 50
                                       ? "bg-yellow-500"
                                       : "bg-red-500"
@@ -497,94 +458,61 @@ export default function LeaderboardPage() {
             </div>
           </div>
 
-          {/* Mobile Card View */}
-          <div className="lg:hidden space-y-3">
+          {/* Compact list (below the desktop breakpoint) */}
+          <div ref={cardsRef} className="lg:hidden divide-y divide-[rgb(var(--border-color))] bg-[rgb(var(--bg-card))] rounded-lg border border-[rgb(var(--border-color))] overflow-hidden">
             {paginatedUsers.length === 0 ? (
-              <div className="bg-[rgb(var(--bg-card))] rounded-lg p-8 text-center text-[rgb(var(--text-secondary))] border border-[rgb(var(--border-color))]">
+              <div className="p-8 text-center text-[rgb(var(--text-secondary))]">
                 <FaUsers size={48} className="mx-auto mb-4 text-[rgb(var(--text-muted))]" />
                 <p className="text-base">No contributors found</p>
                 <p className="text-sm text-[rgb(var(--text-muted))] mt-1">Try adjusting your filters</p>
               </div>
             ) : (
-              paginatedUsers.map((user) => {
-                return (
+              <>
+                <div className="flex justify-between bg-[rgb(var(--bg-card-alt))] px-3 py-1.5 text-xs font-semibold uppercase tracking-wider text-[rgb(var(--text-secondary))]" aria-hidden>
+                  <span>Contributor</span>
+                  <span>Approved</span>
+                </div>
+                {paginatedUsers.map((user) => (
                   <div
                     key={user.id}
-                    className="bg-[rgb(var(--bg-card))] rounded-lg border border-[rgb(var(--border-color))] p-4 space-y-3"
+                    data-flip={user.id}
+                    className="flex items-center gap-2.5 px-3 py-2.5"
                   >
-                    <div className="flex items-center gap-3">
-                      <UserAvatar
-                        name={user.name}
-                        src={user.avatar}
-                        size={48}
-                        className="ring-2 ring-[rgb(var(--border-color))]"
-                      />
-                      <div className="flex-1 min-w-0 flex items-center gap-2">
-                        <Link
-                          href={`/profile/${user.id}`}
-                          className="text-[rgb(var(--text-primary))] font-semibold text-base hover:text-[#107c10] transition-colors truncate"
-                        >
-                          {user.name}
-                        </Link>
-                        {getRoleIcon(user.role)}
-                      </div>
-                      <div className={`flex shrink-0 items-center gap-2 px-3 py-1.5 rounded-md border font-bold text-sm ${getRankBadgeClass(user.rank)}`}>
-                        {getRankIcon(user.rank)}
-                        <span>#{user.rank}</span>
-                      </div>
-                    </div>
-
-                    {/* Stats Grid */}
-                    <div className="grid grid-cols-2 gap-3 pt-3 border-t border-[rgb(var(--border-color))]">
-                      <div className="bg-[rgb(var(--bg-card-alt))] rounded-lg p-3">
-                        <div className="flex items-center gap-2 text-[rgb(var(--text-secondary))] text-xs mb-1">
-                          <FaUser size={10} />
-                          <span>Submissions</span>
-                        </div>
-                        <p className="text-lg font-bold text-[rgb(var(--text-primary))]">{user.submissionsCount}</p>
-                      </div>
-
-                      <div className="bg-[rgb(var(--bg-card-alt))] rounded-lg p-3">
-                        <div className="flex items-center gap-2 text-[rgb(var(--text-secondary))] text-xs mb-1">
-                          <FaCheckCircle size={10} className="text-green-500" />
-                          <span>Approved</span>
-                        </div>
-                        <p className="text-lg font-bold text-green-500">{user.approvedCount}</p>
-                      </div>
-
-                      <div className="bg-[rgb(var(--bg-card-alt))] rounded-lg p-3 col-span-2">
-                        <div className="text-[rgb(var(--text-secondary))] text-xs mb-1">Approval Rate</div>
-                        {user.reviewedCount === 0 ? (
+                    <span className={`flex w-8 shrink-0 justify-center rounded-md border py-0.5 text-xs font-bold ${getRankBadgeClass(user.rank)}`}>
+                      {user.rank}
+                    </span>
+                    <UserAvatar name={user.name} src={user.avatar} size={36} />
+                    <div className="flex-1 min-w-0">
+                      <Link
+                        href={`/profile/${user.id}`}
+                        className="block truncate text-[rgb(var(--text-primary))] font-semibold text-sm hover:text-link transition-colors"
+                      >
+                        {user.name}
+                      </Link>
+                      <p className="text-xs text-[rgb(var(--text-secondary))]">
+                        {(user.role === "admin" || user.role === "reviewer") && (
                           <>
-                            <p className="text-lg font-bold text-[rgb(var(--text-muted))] mb-1" title="No submissions reviewed yet">
-                              Pending
-                            </p>
-                            <div className="w-full bg-[rgb(var(--bg-card-alt))] rounded-full h-1.5 overflow-hidden" aria-hidden="true">
-                              <div className="h-full w-0 bg-transparent" />
-                            </div>
-                          </>
-                        ) : (
-                          <>
-                            <p className="text-lg font-bold text-[rgb(var(--text-primary))] mb-1">{user.approvalRate.toFixed(1)}%</p>
-                            <div className="w-full bg-[rgb(var(--bg-card-alt))] rounded-full h-1.5 overflow-hidden">
-                              <div
-                                className={`h-full transition-all ${
-                                  user.approvalRate >= 75
-                                    ? "bg-green-500"
-                                    : user.approvalRate >= 50
-                                    ? "bg-yellow-500"
-                                    : "bg-red-500"
-                                }`}
-                                style={{ width: `${user.approvalRate}%` }}
-                              />
-                            </div>
+                            <span className={`font-medium ${user.role === "admin" ? "text-red-600 dark:text-red-400" : "text-blue-600 dark:text-blue-400"}`}>
+                              {user.role === "admin" ? "Admin" : "Reviewer"}
+                            </span>
+                            {" · "}
                           </>
                         )}
-                      </div>
+                        {user.submissionsCount} submitted
+                        {user.supersededCount > 0 && ` · ${user.supersededCount} superseded`}
+                        {" · "}
+                        {user.reviewedCount === 0
+                          ? "unreviewed"
+                          : `${Number(user.approvalRate.toFixed(1))}%`}
+                      </p>
                     </div>
+                    <p className="shrink-0 text-lg font-bold text-[rgb(var(--text-primary))] tabular-nums">
+                      {user.approvedCount}
+                      <span className="sr-only"> approved</span>
+                    </p>
                   </div>
-                );
-              })
+                ))}
+              </>
             )}
           </div>
 
@@ -598,7 +526,7 @@ export default function LeaderboardPage() {
                 <button
                   onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
                   disabled={currentPage === 1}
-                  className="px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-[#107c10] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-link transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   aria-label="Previous page"
                 >
                   Previous
@@ -621,8 +549,8 @@ export default function LeaderboardPage() {
                         onClick={() => setCurrentPage(pageNum)}
                         className={`px-3 py-2 rounded-lg border transition-colors ${
                           currentPage === pageNum
-                            ? "bg-[#107c10] text-white border-[#107c10]"
-                            : "bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] border-[rgb(var(--border-color))] hover:border-[#107c10]"
+                            ? "bg-olive text-white border-link"
+                            : "bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] border-[rgb(var(--border-color))] hover:border-link"
                         }`}
                       >
                         {pageNum}
@@ -633,7 +561,7 @@ export default function LeaderboardPage() {
                 <button
                   onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))}
                   disabled={currentPage === totalPages}
-                  className="px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-[#107c10] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-link transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   aria-label="Next page"
                 >
                   Next

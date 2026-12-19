@@ -6,8 +6,8 @@ import Link from "next/link";
 import VirusTotalWidget from "@/components/VirusTotalWidget";
 import DownloadButtonWithModal from "@/components/DownloadButtonWithModal";
 
-const BYPASS_VERSION = "1.0.0";
-const PRODUCT_NAME = "GFWL Legacy 5x5 Bypass";
+const TOOL_VERSION = "1.0.0";
+const PRODUCT_NAME = "GFWL Legacy 5x5 Activation Tool";
 const DOWNLOAD_LINK = "/downloads/GFWL_Keygen.exe";
 const KEYGEN_FILE_NAME = "GFWL_Keygen.exe";
 const VIRUSTOTAL_URL =
@@ -20,7 +20,7 @@ const DISCLAIMER_MODAL_CONTENT = `You are downloading files from third-party, ex
 By proceeding, you acknowledge and accept that all downloads are done at your own risk. GFWL Hub is not responsible for any harm to your device, data loss, or other consequences resulting from the use of downloaded files. We strongly advise keeping your antivirus software up-to-date and exercising caution.`;
 
 const DOWNLOAD_BUTTON_CLASSNAME =
-  "inline-flex items-center bg-[#107c10] hover:bg-[#0d6b0d] text-white px-6 py-3 text-base font-medium rounded-md transition-colors focus:ring-4 focus:outline-none focus:ring-[#107c10]/50";
+  "inline-flex items-center bg-olive hover:bg-olive-hover text-white px-6 py-3 text-base font-medium rounded-md transition-colors focus:ring-4 focus:outline-none focus:ring-link/50";
 
 export default function Download() {
   const [showRegistryModal, setShowRegistryModal] = useState(false);
@@ -56,18 +56,18 @@ export default function Download() {
             Download {PRODUCT_NAME}
           </h1>
           <p className="text-[rgb(var(--text-secondary))] text-center mb-4 text-sm md:text-base">
-            For legacy 5x5 GFWL titles only ·{" "}
+            For legacy 5x5 GFWL titles only.{" "}
             <span className="font-medium text-[rgb(var(--text-primary))]">
-              Latest Version: {BYPASS_VERSION}
+              Latest Version: {TOOL_VERSION}
             </span>
           </p>
 
-          <div className="bg-[rgb(var(--bg-card-alt))] p-4 md:p-6 rounded-lg mb-6 border border-[rgb(var(--border-color))] border-t-4 border-t-[#107c10]">
+          <div className="bg-[rgb(var(--bg-card-alt))] p-4 md:p-6 rounded-lg mb-6 border border-[rgb(var(--border-color))] border-t-4 border-t-link">
             <h2 className="text-xl md:text-2xl font-bold mb-3 text-[rgb(var(--text-primary))]">
               Latest Version
             </h2>
             <p className="text-[rgb(var(--text-secondary))] mb-6 text-sm md:text-base">
-              The tool allows you to bypass game activation for legacy 5x5 GFWL
+              The tool activates legacy 5x5 GFWL
               titles so you can continue playing compatible games.
             </p>
 
@@ -93,7 +93,7 @@ export default function Download() {
             <div className="space-y-4">
               {/* Step 1 */}
               <div className="flex items-start space-x-3">
-                <div className="flex-shrink-0 w-6 h-6 bg-[#107c10] text-white rounded-full flex items-center justify-center text-sm font-bold ring-2 ring-[#107c10]/20 shadow-sm">
+                <div className="flex-shrink-0 w-6 h-6 bg-olive text-white rounded-full flex items-center justify-center text-sm font-bold ring-2 ring-link/20 shadow-sm">
                   1
                 </div>
                 <div className="flex-1">
@@ -103,7 +103,7 @@ export default function Download() {
                       href={DOTNET_RUNTIME_URL}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-[#107c10] hover:underline font-medium"
+                      className="text-link hover:underline font-medium"
                       aria-label="Download .NET 6.0 Desktop Runtime, x86 direct download (opens in new tab)"
                     >
                       .NET 6.0 Desktop Runtime
@@ -114,12 +114,12 @@ export default function Download() {
 
               {/* Step 2 */}
               <div className="flex items-start space-x-3">
-                <div className="flex-shrink-0 w-6 h-6 bg-[#107c10] text-white rounded-full flex items-center justify-center text-sm font-bold ring-2 ring-[#107c10]/20 shadow-sm">
+                <div className="flex-shrink-0 w-6 h-6 bg-olive text-white rounded-full flex items-center justify-center text-sm font-bold ring-2 ring-link/20 shadow-sm">
                   2
                 </div>
                 <div className="flex-1">
                   <p className="text-[rgb(var(--text-primary))] text-sm md:text-base">
-                    Download the latest version of the {PRODUCT_NAME} tool using the
+                    Download the latest version of the {PRODUCT_NAME} using the
                     button above.
                   </p>
                 </div>
@@ -127,7 +127,7 @@ export default function Download() {
 
               {/* Step 3 - Registry Backup */}
               <div className="flex items-start space-x-3">
-                <div className="flex-shrink-0 w-6 h-6 bg-[#107c10] text-white rounded-full flex items-center justify-center text-sm font-bold ring-2 ring-[#107c10]/20 shadow-sm">
+                <div className="flex-shrink-0 w-6 h-6 bg-olive text-white rounded-full flex items-center justify-center text-sm font-bold ring-2 ring-link/20 shadow-sm">
                   3
                 </div>
                 <div className="flex-1">
@@ -138,23 +138,23 @@ export default function Download() {
                   <button
                     onClick={() => setShowRegistryModal(true)}
                     type="button"
-                    className="inline-flex items-center rounded-full border-2 border-[#107c10] bg-transparent px-3 py-1.5 text-sm font-medium text-[#107c10] transition-colors hover:bg-[#107c10]/10 focus:ring-2 focus:ring-[#107c10]/50 focus:outline-none"
+                    className="inline-flex items-center rounded-full border-2 border-link bg-transparent px-3 py-1.5 text-sm font-medium text-link transition-colors hover:bg-olive/10 focus:ring-2 focus:ring-link/50 focus:outline-none"
                     aria-label="Open instructions for backing up your PCID"
                   >
-                    How to backup PCID →
+                    How to backup PCID
                   </button>
                 </div>
               </div>
 
               {/* Step 4 */}
               <div className="flex items-start space-x-3">
-                <div className="flex-shrink-0 w-6 h-6 bg-[#107c10] text-white rounded-full flex items-center justify-center text-sm font-bold ring-2 ring-[#107c10]/20 shadow-sm">
+                <div className="flex-shrink-0 w-6 h-6 bg-olive text-white rounded-full flex items-center justify-center text-sm font-bold ring-2 ring-link/20 shadow-sm">
                   4
                 </div>
                 <div className="flex-1">
                   <p className="text-[rgb(var(--text-primary))] text-sm md:text-base">
                     Run the application (
-                    <code className="rounded bg-[rgb(var(--bg-card))] px-1.5 py-0.5 font-mono text-sm text-[#107c10] border border-[rgb(var(--border-color))]">
+                    <code className="rounded bg-[rgb(var(--bg-card))] px-1.5 py-0.5 font-mono text-sm text-link border border-[rgb(var(--border-color))]">
                       GFWL_Keygen.exe
                     </code>
                     ).
@@ -164,20 +164,20 @@ export default function Download() {
 
               {/* Step 5 */}
               <div className="flex items-start space-x-3">
-                <div className="flex-shrink-0 w-6 h-6 bg-[#107c10] text-white rounded-full flex items-center justify-center text-sm font-bold ring-2 ring-[#107c10]/20 shadow-sm">
+                <div className="flex-shrink-0 w-6 h-6 bg-olive text-white rounded-full flex items-center justify-center text-sm font-bold ring-2 ring-link/20 shadow-sm">
                   5
                 </div>
                 <div className="flex-1">
                   <p className="text-[rgb(var(--text-primary))] text-sm md:text-base">
-                    The keygen should automatically activate Legacy 5x5 and
-                    Legacy (Per Title) games.
+                    The keygen should automatically activate all Legacy 5x5
+                    games. Legacy (Per Title) games are case by case.
                   </p>
                 </div>
               </div>
 
               {/* Step 6 */}
               <div className="flex items-start space-x-3">
-                <div className="flex-shrink-0 w-6 h-6 bg-[#107c10] text-white rounded-full flex items-center justify-center text-sm font-bold ring-2 ring-[#107c10]/20 shadow-sm">
+                <div className="flex-shrink-0 w-6 h-6 bg-olive text-white rounded-full flex items-center justify-center text-sm font-bold ring-2 ring-link/20 shadow-sm">
                   6
                 </div>
                 <div className="flex-1">
@@ -190,7 +190,7 @@ export default function Download() {
             </div>
 
             {/* Warning Box - theme-aware */}
-            <div className="mt-4 p-4 rounded-lg border border-[rgb(var(--border-color))] border-l-4 border-l-amber-500 bg-[rgb(var(--bg-card))]">
+            <div className="mt-4 p-4 rounded-lg border border-amber-500/50 bg-[rgb(var(--bg-card))]">
               <div className="flex items-start">
                 <FaInfoCircle className="text-amber-500 mr-3 mt-1 flex-shrink-0" size={20} />
                 <div>
@@ -210,7 +210,7 @@ export default function Download() {
 
           <div className="mt-5">
             <h3 className="text-lg md:text-xl font-semibold mb-2 text-[rgb(var(--text-primary))] flex items-center gap-2">
-              <FaShieldAlt className="text-[#107c10]" size={20} aria-hidden />
+              <FaShieldAlt className="text-link" size={20} aria-hidden />
               Security Scan
             </h3>
             <p className="text-[rgb(var(--text-secondary))] text-sm mb-3">
@@ -226,7 +226,7 @@ export default function Download() {
       {/* Registry Backup Modal */}
       {showRegistryModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 dark:bg-black/75 transition-opacity duration-300 ease-in-out"
+          className="fixed inset-0 z-50 flex items-center justify-center modal-scrim transition-opacity duration-300 ease-in-out"
           role="dialog"
           aria-modal="true"
           aria-labelledby="registry-modal-title"
@@ -234,7 +234,7 @@ export default function Download() {
         >
           <div
             ref={registryModalRef}
-            className="relative bg-[rgb(var(--bg-card))] rounded-lg shadow-xl max-w-2xl w-full mx-4 sm:mx-6 lg:mx-auto max-h-[90vh] flex flex-col border border-[rgb(var(--border-color))] border-t-4 border-t-[#107c10]"
+            className="relative bg-[rgb(var(--bg-card))] rounded-lg shadow-xl max-w-2xl w-full mx-4 sm:mx-6 lg:mx-auto max-h-[90vh] flex flex-col border border-[rgb(var(--border-color))] border-t-4 border-t-link"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between p-6 border-b border-[rgb(var(--border-color))] rounded-t-lg shrink-0">
@@ -242,12 +242,12 @@ export default function Download() {
                 className="text-xl font-semibold text-[rgb(var(--text-primary))] flex items-center"
                 id="registry-modal-title"
               >
-                <FaInfoCircle className="text-[#107c10] mr-3" size={24} aria-hidden />
+                <FaInfoCircle className="text-link mr-3" size={24} aria-hidden />
                 How to Backup Your PCID
               </h3>
               <button
                 type="button"
-                className="text-[rgb(var(--text-secondary))] bg-transparent hover:bg-[rgb(var(--bg-card-alt))] hover:text-[rgb(var(--text-primary))] rounded-lg text-sm p-1.5 ml-auto inline-flex items-center focus:ring-2 focus:ring-[#107c10]/50 focus:outline-none transition-colors"
+                className="text-[rgb(var(--text-secondary))] bg-transparent hover:bg-[rgb(var(--bg-card-alt))] hover:text-[rgb(var(--text-primary))] rounded-lg text-sm p-1.5 ml-auto inline-flex items-center focus:ring-2 focus:ring-link/50 focus:outline-none transition-colors"
                 onClick={() => setShowRegistryModal(false)}
                 aria-label="Close modal"
               >
@@ -260,7 +260,7 @@ export default function Download() {
               {/* Prerequisites */}
               <div>
                 <h4 className="text-[rgb(var(--text-primary))] font-medium mb-3 flex items-center gap-2">
-                  <FaInfoCircle className="text-[#107c10]" size={16} aria-hidden />
+                  <FaInfoCircle className="text-link" size={16} aria-hidden />
                   Prerequisites
                 </h4>
                 <div className="bg-[rgb(var(--bg-card-alt))] border border-[rgb(var(--border-color))] rounded-lg p-4">
@@ -284,17 +284,17 @@ export default function Download() {
                 <div className="space-y-4">
                   {/* Step 1 */}
                   <div className="flex items-start space-x-3">
-                    <div className="flex-shrink-0 w-6 h-6 bg-[#107c10] text-white rounded-full flex items-center justify-center text-sm font-bold ring-2 ring-[#107c10]/20 shadow-sm">
+                    <div className="flex-shrink-0 w-6 h-6 bg-olive text-white rounded-full flex items-center justify-center text-sm font-bold ring-2 ring-link/20 shadow-sm">
                       1
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-[rgb(var(--text-primary))] text-sm">
                         Open Registry Editor by pressing{" "}
-                        <code className="text-[#107c10] font-mono rounded border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] px-1.5 py-0.5 text-sm">
+                        <code className="text-link font-mono rounded border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] px-1.5 py-0.5 text-sm">
                           Win + R
                         </code>
                         , typing{" "}
-                        <code className="text-[#107c10] font-mono rounded border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] px-1.5 py-0.5 text-sm">
+                        <code className="text-link font-mono rounded border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] px-1.5 py-0.5 text-sm">
                           regedit
                         </code>
                         , and pressing Enter.
@@ -304,7 +304,7 @@ export default function Download() {
 
                   {/* Step 2 */}
                   <div className="flex items-start space-x-3">
-                    <div className="flex-shrink-0 w-6 h-6 bg-[#107c10] text-white rounded-full flex items-center justify-center text-sm font-bold ring-2 ring-[#107c10]/20 shadow-sm">
+                    <div className="flex-shrink-0 w-6 h-6 bg-olive text-white rounded-full flex items-center justify-center text-sm font-bold ring-2 ring-link/20 shadow-sm">
                       2
                     </div>
                     <div className="flex-1 min-w-0">
@@ -312,7 +312,7 @@ export default function Download() {
                         Navigate to this registry path:
                       </p>
                       <div className="rounded-lg border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] p-3">
-                        <code className="text-[#107c10] text-sm font-mono break-all select-all">
+                        <code className="text-link text-sm font-mono break-all select-all">
                           HKEY_CURRENT_USER\Software\Classes\Software\Microsoft\XLive
                         </code>
                       </div>
@@ -321,13 +321,13 @@ export default function Download() {
 
                   {/* Step 3 */}
                   <div className="flex items-start space-x-3">
-                    <div className="flex-shrink-0 w-6 h-6 bg-[#107c10] text-white rounded-full flex items-center justify-center text-sm font-bold ring-2 ring-[#107c10]/20 shadow-sm">
+                    <div className="flex-shrink-0 w-6 h-6 bg-olive text-white rounded-full flex items-center justify-center text-sm font-bold ring-2 ring-link/20 shadow-sm">
                       3
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-[rgb(var(--text-primary))] text-sm">
                         Look for a value named{" "}
-                        <code className="text-[#107c10] font-mono rounded border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] px-1.5 py-0.5 text-sm">
+                        <code className="text-link font-mono rounded border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] px-1.5 py-0.5 text-sm">
                           PCID
                         </code>{" "}
                         in the right panel.
@@ -337,13 +337,13 @@ export default function Download() {
 
                   {/* Step 4 */}
                   <div className="flex items-start space-x-3">
-                    <div className="flex-shrink-0 w-6 h-6 bg-[#107c10] text-white rounded-full flex items-center justify-center text-sm font-bold ring-2 ring-[#107c10]/20 shadow-sm">
+                    <div className="flex-shrink-0 w-6 h-6 bg-olive text-white rounded-full flex items-center justify-center text-sm font-bold ring-2 ring-link/20 shadow-sm">
                       4
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-[rgb(var(--text-primary))] text-sm">
                         Double-click on{" "}
-                        <code className="text-[#107c10] font-mono rounded border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] px-1.5 py-0.5 text-sm">
+                        <code className="text-link font-mono rounded border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] px-1.5 py-0.5 text-sm">
                           PCID
                         </code>{" "}
                         and copy the entire &quot;Value data&quot; string. Click
@@ -354,17 +354,17 @@ export default function Download() {
 
                   {/* Step 5 */}
                   <div className="flex items-start space-x-3">
-                    <div className="flex-shrink-0 w-6 h-6 bg-[#107c10] text-white rounded-full flex items-center justify-center text-sm font-bold ring-2 ring-[#107c10]/20 shadow-sm">
+                    <div className="flex-shrink-0 w-6 h-6 bg-olive text-white rounded-full flex items-center justify-center text-sm font-bold ring-2 ring-link/20 shadow-sm">
                       5
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-[rgb(var(--text-primary))] text-sm">
                         Right-click in the right panel, hover over{" "}
-                        <code className="text-[#107c10] font-mono rounded border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] px-1.5 py-0.5 text-sm">
+                        <code className="text-link font-mono rounded border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] px-1.5 py-0.5 text-sm">
                           New
                         </code>
                         , and select{" "}
-                        <code className="text-[#107c10] font-mono rounded border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] px-1.5 py-0.5 text-sm">
+                        <code className="text-link font-mono rounded border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] px-1.5 py-0.5 text-sm">
                           QWORD (64-bit) Value
                         </code>
                         .
@@ -374,13 +374,13 @@ export default function Download() {
 
                   {/* Step 6 */}
                   <div className="flex items-start space-x-3">
-                    <div className="flex-shrink-0 w-6 h-6 bg-[#107c10] text-white rounded-full flex items-center justify-center text-sm font-bold ring-2 ring-[#107c10]/20 shadow-sm">
+                    <div className="flex-shrink-0 w-6 h-6 bg-olive text-white rounded-full flex items-center justify-center text-sm font-bold ring-2 ring-link/20 shadow-sm">
                       6
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-[rgb(var(--text-primary))] text-sm">
                         Name the new value{" "}
-                        <code className="text-[#107c10] font-mono rounded border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] px-1.5 py-0.5 text-sm">
+                        <code className="text-link font-mono rounded border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] px-1.5 py-0.5 text-sm">
                           PCID.old
                         </code>
                         .
@@ -390,17 +390,17 @@ export default function Download() {
 
                   {/* Step 7 */}
                   <div className="flex items-start space-x-3">
-                    <div className="flex-shrink-0 w-6 h-6 bg-[#107c10] text-white rounded-full flex items-center justify-center text-sm font-bold ring-2 ring-[#107c10]/20 shadow-sm">
+                    <div className="flex-shrink-0 w-6 h-6 bg-olive text-white rounded-full flex items-center justify-center text-sm font-bold ring-2 ring-link/20 shadow-sm">
                       7
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-[rgb(var(--text-primary))] text-sm">
                         Double-click{" "}
-                        <code className="text-[#107c10] font-mono rounded border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] px-1.5 py-0.5 text-sm">
+                        <code className="text-link font-mono rounded border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] px-1.5 py-0.5 text-sm">
                           PCID.old
                         </code>
                         , ensure &quot;Base&quot; is set to{" "}
-                        <code className="text-[#107c10] font-mono rounded border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] px-1.5 py-0.5 text-sm">
+                        <code className="text-link font-mono rounded border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] px-1.5 py-0.5 text-sm">
                           Hexadecimal
                         </code>
                         , paste your copied string into &quot;Value data&quot;,
@@ -412,7 +412,7 @@ export default function Download() {
               </div>
 
               {/* Important Note - matches download page styling */}
-              <div className="mt-4 p-4 rounded-lg border border-[rgb(var(--border-color))] border-l-4 border-l-amber-500 bg-[rgb(var(--bg-card))]">
+              <div className="mt-4 p-4 rounded-lg border border-amber-500/50 bg-[rgb(var(--bg-card))]">
                 <div className="flex items-start">
                   <FaInfoCircle className="text-amber-500 mr-3 mt-1 flex-shrink-0" size={20} />
                   <div>
@@ -433,7 +433,7 @@ export default function Download() {
               <button
                 onClick={() => setShowRegistryModal(false)}
                 type="button"
-                className="text-white bg-[#107c10] hover:bg-[#0d6b0d] focus:ring-4 focus:outline-none focus:ring-[#107c10]/50 font-medium rounded-lg text-sm px-5 py-2.5 text-center transition-colors min-w-[6rem]"
+                className="text-white bg-olive hover:bg-olive-hover focus:ring-4 focus:outline-none focus:ring-link/50 font-medium rounded-lg text-sm px-5 py-2.5 text-center transition-colors min-w-[6rem]"
               >
                 Got it
               </button>

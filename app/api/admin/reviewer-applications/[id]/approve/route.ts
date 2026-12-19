@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   approveReviewerApplication,
   getReviewerApplicationById,
+  getUserById,
 } from "@/lib/crowdsource-service-mongodb";
 import { requireAdmin } from "@/lib/api-auth";
 import { ReviewerApplication } from "@/types/crowdsource";
@@ -63,6 +64,30 @@ export async function POST(
       return NextResponse.json(
         { error: "Application has already been processed" },
         { status: 400 }
+      );
+    }
+
+    // Approving sets the role to reviewer, which must never be a step down
+    const applicant = await getUserById(application.userId);
+    if (applicant?.role === "admin" || applicant?.role === "openlive") {
+      const held =
+        applicant.role === "admin" ? "an admin" : "an OpenLIVE developer";
+      return NextResponse.json(
+        {
+          error: `This person is already ${held}, so approving would lower their role. Reject the application instead.`,
+        },
+        { status: 409 }
+      );
+    }
+
+    // Things can change while an application waits
+    if (applicant?.status !== "active") {
+      return NextResponse.json(
+        {
+          error:
+            "This account is no longer active, so it can't be made a reviewer. Reject the application instead.",
+        },
+        { status: 409 }
       );
     }
 

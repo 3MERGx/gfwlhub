@@ -105,7 +105,7 @@ export default function GameDownloadsPanel({
               href={game.communityAlternativeUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 rounded-md border border-[rgb(var(--border-color))] px-3 py-1.5 text-sm font-medium text-[rgb(var(--text-primary))] hover:border-[#107c10] hover:text-[#107c10] transition-colors"
+              className="inline-flex items-center gap-2 rounded-md border border-[rgb(var(--border-color))] px-3 py-1.5 text-sm font-medium text-[rgb(var(--text-primary))] hover:border-link hover:text-link transition-colors"
             >
               <FaExternalLinkAlt size={12} />
               Visit site

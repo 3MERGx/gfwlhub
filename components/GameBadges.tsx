@@ -101,7 +101,7 @@ export const ACTIVATION_FILTERS: {
     value: "Legacy (5x5)",
     label: "Legacy (5x5)",
     description:
-      "Uses the 5x5 activation system and is supported by the bypass tool.",
+      "Uses the 5x5 activation system and is supported by the activation tool.",
   },
   {
     value: "Legacy (Per-Title)",

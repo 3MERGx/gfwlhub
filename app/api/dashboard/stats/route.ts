@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getGFWLDatabase } from "@/lib/mongodb";
 import { safeLog, rateLimiters, getClientIdentifier } from "@/lib/security";
 import { requireReviewer } from "@/lib/api-auth";
+import { effectiveStatus } from "@/lib/account-status";
 
 export async function GET(request: Request) {
   try {
@@ -35,11 +36,11 @@ export async function GET(request: Request) {
     const stats = {
       totalUsers: users.length,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      activeUsers: users.filter((u: any) => (u.status || "active") === "active").length,
+      activeUsers: users.filter((u: any) => effectiveStatus(u) === "active").length,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      suspendedUsers: users.filter((u: any) => (u.status || "active") === "suspended").length,
+      suspendedUsers: users.filter((u: any) => effectiveStatus(u) === "suspended").length,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      blockedUsers: users.filter((u: any) => (u.status || "active") === "blocked").length,
+      blockedUsers: users.filter((u: any) => effectiveStatus(u) === "blocked").length,
       totalSubmissions: corrections.length,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       pendingSubmissions: corrections.filter((c: any) => (c.status || "pending") === "pending").length,

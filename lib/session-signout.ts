@@ -1,5 +1,7 @@
 "use client";
 
+import { AUTO_SIGN_OUT_COOKIE } from "@/lib/auto-signout-cookie";
+
 type SignOutListener = (signingOut: boolean) => void;
 
 const listeners = new Set<SignOutListener>();
@@ -17,6 +19,18 @@ export function subscribeSessionSigningOut(listener: SignOutListener): () => voi
   };
 }
 
+// Set while the visitor deletes their own account, so the session that ends
+// with it isn't reported as a surprise
+let expectedEnd = false;
+
+export function expectSessionEnd(expected: boolean): void {
+  expectedEnd = expected;
+}
+
+export function isSessionEndExpected(): boolean {
+  return expectedEnd;
+}
+
 export function beginSessionSignOut(): boolean {
   if (signingOut) return false;
   signingOut = true;
@@ -31,6 +45,10 @@ export function beginSessionSignOut(): boolean {
  */
 export async function signOutDueToSessionEnd(reason: string): Promise<void> {
   beginSessionSignOut();
+  // Only this browser is done; the account's other sessions stay signed in
+  if (typeof document !== "undefined") {
+    document.cookie = `${AUTO_SIGN_OUT_COOKIE}=1; path=/api/auth; max-age=10; SameSite=Lax`;
+  }
   try {
     const { signOut } = await import("next-auth/react");
     await signOut({ redirect: false });

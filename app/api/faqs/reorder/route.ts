@@ -6,6 +6,7 @@ import { requireAdmin } from "@/lib/api-auth";
 import { internalError } from "@/lib/api-error";
 import { revalidatePath } from "next/cache";
 import { triggerPusherEvent, PUSHER_EVENTS } from "@/lib/pusher-server";
+import { logAdminChange } from "@/lib/admin-audit";
 import { validateCSRFToken } from "@/lib/csrf";
 
 // PATCH - Batch update FAQ orders (admin only)
@@ -85,7 +86,26 @@ export async function PATCH(request: NextRequest) {
       },
     }));
 
+    const before = await faqsCollection
+      .find({})
+      .sort({ order: 1, createdAt: 1 })
+      .toArray();
     const result = await faqsCollection.bulkWrite(bulkOps);
+
+    // Recorded only when the list actually reads differently afterwards
+    const newOrder = new Map(sanitizedFaqs.map((f) => [String(f.id), f.order]));
+    const place = (faq: (typeof before)[number]) =>
+      newOrder.get(String(faq._id)) ?? faq.order;
+    const after = [...before].sort((a, b) => place(a) - place(b));
+    if (after.some((faq, i) => faq !== before[i])) {
+      await logAdminChange(auth.user, {
+        field: "faqOrder",
+        title: "FAQ order",
+        slug: "faq",
+        oldValue: before.map((faq) => faq.question),
+        newValue: after.map((faq) => faq.question),
+      });
+    }
 
     // Revalidate paths
     revalidatePath("/faq");

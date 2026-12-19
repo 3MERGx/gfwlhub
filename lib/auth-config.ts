@@ -10,6 +10,16 @@ import {
   getSessionVersion,
   incrementSessionVersion,
 } from "@/lib/session-version";
+import {
+  effectiveStatus,
+  isDeletedEmail,
+  statusAfterRestore,
+} from "@/lib/account-status";
+import { restoreDeletedUser } from "@/lib/crowdsource-service-mongodb";
+import { isDeveloperEmail } from "@/lib/developers";
+import { AUTO_SIGN_OUT_COOKIE } from "@/lib/auto-signout-cookie";
+import { cookies } from "next/headers";
+import { providerConfirmsEmail } from "@/lib/verified-email";
 
 const adminEmails =
   process.env.DEVELOPER_EMAILS?.split(",").map((email) => email.trim()) || [];
@@ -108,7 +118,7 @@ export const authOptions: NextAuthOptions = {
           // Existing user found - use database values
           token.id = dbUser._id.toString();
           token.role = dbUser.role || "user";
-          token.status = dbUser.status || "active";
+          token.status = effectiveStatus(dbUser);
           token.submissionsCount = dbUser.submissionsCount || 0;
           token.approvedCount = dbUser.approvedCount || 0;
           token.rejectedCount = dbUser.rejectedCount || 0;
@@ -231,7 +241,7 @@ export const authOptions: NextAuthOptions = {
           token.lastActivity = now;
 
           token.role = currentRole;
-          token.status = dbUser.status || "active";
+          token.status = effectiveStatus(dbUser);
           token.submissionsCount = dbUser.submissionsCount || 0;
           token.approvedCount = dbUser.approvedCount || 0;
           token.rejectedCount = dbUser.rejectedCount || 0;
@@ -321,7 +331,7 @@ export const authOptions: NextAuthOptions = {
           session.user.email = token.email;
         }
         session.user.role =
-          (token.role as "user" | "reviewer" | "admin") || "user";
+          (token.role as "user" | "openlive" | "reviewer" | "admin") || "user";
         session.user.status =
           (token.status as "active" | "suspended" | "restricted" | "blocked") ||
           "active";
@@ -352,12 +362,49 @@ export const authOptions: NextAuthOptions = {
       }
       return session;
     },
-    async signIn({ user, account }) {
+    async signIn({ user, account, profile }) {
       if (!account) return true;
 
       const client = await clientPromise;
       const db = client.db("GFWL");
       const usersCollection = db.collection("users");
+
+      // A developer address grants admin rights, so the provider must vouch for
+      // it at the point it gets attached: to a new account, or to a restored one
+      // (whose stored email is a stand-in). An account already linked to this
+      // sign-in keeps the address it has, even if the provider's has changed.
+      const providerEmail = (profile as { email?: string } | undefined)?.email;
+      const linked = await usersCollection.findOne({
+        $or: [
+          {
+            "providerInfo.provider": account.provider,
+            "providerInfo.providerAccountId": account.providerAccountId,
+          },
+          {
+            provider: account.provider,
+            providerAccountId: account.providerAccountId,
+          },
+        ],
+      });
+      let address: string | null | undefined;
+      if (!linked) address = user.email;
+      else if (isDeletedEmail(linked.email)) address = providerEmail;
+
+      if (
+        address &&
+        isDeveloperEmail(address) &&
+        !(await providerConfirmsEmail(
+          account.provider,
+          profile,
+          account.access_token,
+          address
+        ))
+      ) {
+        safeLog.warn(
+          `Sign-in refused: ${account.provider} did not confirm a developer email`
+        );
+        return false;
+      }
 
       // Check if provider is permanently banned
       const bannedProvider = await db.collection("bannedProviders").findOne({
@@ -386,33 +433,45 @@ export const authOptions: NextAuthOptions = {
           // Check if account was anonymized (past grace period)
           if (dbUser.anonymizedAt) {
             // Cannot restore anonymized accounts
+            return "/auth/error?error=AccountDeleted";
+          }
+
+          // Deleting an account must not lift a block or suspension
+          const restoredStatus = statusAfterRestore(dbUser);
+          if (restoredStatus === "blocked") {
             return false;
           }
 
-          // Within grace period - restore the account
-          const updateData: Record<string, unknown> = {
-            status: "active", // Restore as active by default
-            name: user.name || dbUser.name || "User",
-            email: user.email || dbUser.email,
-            image: user.image !== undefined ? user.image : dbUser.image,
-            lastLoginAt: new Date(),
-            restoredAt: new Date(),
-          };
-
-          await usersCollection.updateOne(
-            { _id: dbUser._id },
-            { $set: updateData, $unset: { deletedAt: "" } }
-          );
-
-          return true;
-        }
-
-        // Check if account is blocked - prevent sign-in
-        if (dbUser.status === "blocked") {
+          // Restore the account within 30 days of deletion, name, picture and
+          // content included. Past that it takes a developer, as with an admin's
+          // restore, and a developer signing in is one.
+          if (
+            !(await restoreDeletedUser(
+              String(dbUser._id),
+              isDeveloperEmail(address)
+            ))
+          ) {
+            return "/auth/error?error=AccountDeleted";
+          }
+        } else if (dbUser.status === "blocked") {
+          // Check if account is blocked - prevent sign-in
           return false; // Block sign-in completely
         }
 
         // Suspended users can sign in but won't be able to submit corrections
+
+        // Put the real email back, whether this sign-in restored the account or
+        // an admin did earlier. Skipped if another account has taken it since.
+        if (
+          providerEmail &&
+          isDeletedEmail(dbUser.email) &&
+          !(await usersCollection.findOne({ email: providerEmail }))
+        ) {
+          await usersCollection.updateOne(
+            { _id: dbUser._id },
+            { $set: { email: providerEmail } }
+          );
+        }
       }
 
       return true;
@@ -548,79 +607,6 @@ export const authOptions: NextAuthOptions = {
         _id: objectId,
       });
 
-      // Check if this is a deleted account attempting to sign back in
-      if (existingUser?.status === "deleted" && existingUser?.deletedAt) {
-        const deletedAt = new Date(existingUser.deletedAt);
-        const now = new Date();
-        const daysSinceDeletion = Math.floor(
-          (now.getTime() - deletedAt.getTime()) / (1000 * 60 * 60 * 24)
-        );
-
-        // Allow restoration within 30-day grace period
-        if (daysSinceDeletion <= 30) {
-          const restoredName = user.name || existingUser.archivedName || "User";
-          const restoredImage =
-            user.image || existingUser.archivedImage || null;
-
-          // 1. Restore the account with current OAuth profile information
-          await usersCollection.updateOne(
-            { _id: objectId },
-            {
-              $set: {
-                status: "active",
-                name: restoredName,
-                email: user.email || existingUser.email,
-                image: restoredImage, // Restore archived image or use current OAuth image
-                lastLoginAt: new Date(),
-              },
-              $unset: {
-                deletedAt: "",
-                suspendedUntil: "",
-                archivedName: "", // Remove archived name on restoration
-                archivedImage: "", // Remove archived image on restoration
-              },
-            }
-          );
-
-          // 2. Restore the user's name in their correction submissions
-          await db.collection("corrections").updateMany(
-            { submittedBy: user.id },
-            {
-              $set: {
-                submittedByName: restoredName,
-              },
-            }
-          );
-
-          // 3. Restore the user's name in audit logs where they were the submitter
-          await db.collection("auditLogs").updateMany(
-            { submittedBy: user.id },
-            {
-              $set: {
-                submittedByName: restoredName,
-              },
-            }
-          );
-
-          // 4. Restore the user's name in audit logs where they were the reviewer/approver
-          await db.collection("auditLogs").updateMany(
-            { changedBy: user.id },
-            {
-              $set: {
-                changedByName: restoredName,
-              },
-            }
-          );
-
-          return;
-        } else {
-          throw new Error(
-            "This account has been permanently deleted and cannot be restored. " +
-              "Please contact support if you believe this is an error."
-          );
-        }
-      }
-
       const updates: {
         lastLoginAt: Date;
         email?: string;
@@ -720,6 +706,21 @@ export const authOptions: NextAuthOptions = {
       }
 
       try {
+        // Choosing Sign out ends the account's sessions everywhere. A session
+        // that timed out or went stale must not: each other browser would then
+        // sign itself out and revoke the rest again, including a fresh one.
+        if ((await cookies()).has(AUTO_SIGN_OUT_COOKIE)) return;
+
+        const objectId = toObjectId(userId);
+        if (!objectId) return;
+        const client = await clientPromise;
+        const account = await client
+          .db("GFWL")
+          .collection("users")
+          .findOne({ _id: objectId });
+        const current = getSessionVersion(account?.sessionVersion);
+        if (getSessionVersion(token?.sessionVersion) !== current) return;
+
         await incrementSessionVersion(userId);
       } catch (error) {
         safeLog.error("Failed to revoke session on sign-out:", error);

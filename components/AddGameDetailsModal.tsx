@@ -1,12 +1,14 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { useRouter, usePathname } from "next/navigation";
+import { useRouter } from "next/navigation";
+import { useDialog } from "@/hooks/useDialog";
 import { FaTimes, FaPlus, FaTrash } from "react-icons/fa";
 import { Game } from "@/data/games";
 import UrlSafetyIndicator from "@/components/UrlSafetyIndicator";
 import CoverImagePreview from "@/components/CoverImagePreview";
 import { getUrlValidationError } from "@/lib/url-validation";
+import { formatReleaseDate, toDateInputValue } from "@/lib/release-date";
 import { safeLog } from "@/lib/security";
 import { useToast } from "@/components/ui/toast-context";
 import { useCSRF } from "@/hooks/useCSRF";
@@ -18,7 +20,22 @@ interface AddGameDetailsModalProps {
   onSubmit: () => void;
   userId: string;
   userName: string;
+  /**
+   * "suggest" sends a submission for review. "edit" and "add" are for admins,
+   * and save directly.
+   */
+  mode?: "suggest" | "edit" | "add";
 }
+
+const slugify = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/['’]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
+/** Covers can be files served by this site, which aren't full web addresses. */
+const isSitePath = (value: string) => /^\/(?!\/)/.test(value);
 
 export default function AddGameDetailsModal({
   game,
@@ -26,9 +43,9 @@ export default function AddGameDetailsModal({
   onSubmit,
   userId,
   userName,
+  mode = "suggest",
 }: AddGameDetailsModalProps) {
   const router = useRouter();
-  const pathname = usePathname();
   const { showToast } = useToast();
   const { csrfToken } = useCSRF();
   const [formData, setFormData] = useState({
@@ -65,6 +82,13 @@ export default function AddGameDetailsModal({
     remasteredPlatform: game.remasteredPlatform || "",
     submitterNotes: "",
   });
+  const [initialData] = useState(() => formData);
+  const changed = (key: string) =>
+    JSON.stringify(formData[key as keyof typeof formData]) !==
+    JSON.stringify(initialData[key as keyof typeof formData]);
+  // null until the page address is typed, so it follows the title.
+  const [slugInput, setSlugInput] = useState<string | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [urlErrors, setUrlErrors] = useState<Record<string, string>>({});
@@ -78,50 +102,30 @@ export default function AddGameDetailsModal({
   const [currentGenre, setCurrentGenre] = useState("");
   const [currentPlatform, setCurrentPlatform] = useState("");
 
+  const isDirty =
+    Object.keys(formData).some(changed) ||
+    slugInput !== null ||
+    [currentInstruction, currentIssue, currentTip, currentGenre, currentPlatform].some(
+      (value) => value.trim()
+    );
+
+  // Closing by accident shouldn't throw away what was typed.
+  const requestClose = () => {
+    if (isSubmitting) return;
+    if (confirmDiscard) setConfirmDiscard(false);
+    else if (isDirty) setConfirmDiscard(true);
+    else onClose();
+  };
+  const dialogRef = useDialog(true, requestClose);
+
   // Initialize date picker value from releaseDate
   useEffect(() => {
     if (formData.releaseDate) {
-      // Try to parse existing date format (e.g., "May 29, 2007")
-      const parsed = new Date(formData.releaseDate);
-      if (!isNaN(parsed.getTime())) {
-        // Format as YYYY-MM-DD for date input
-        const year = parsed.getFullYear();
-        const month = String(parsed.getMonth() + 1).padStart(2, "0");
-        const day = String(parsed.getDate()).padStart(2, "0");
-        setDatePickerValue(`${year}-${month}-${day}`);
-      }
+      setDatePickerValue(toDateInputValue(formData.releaseDate));
     }
     // Only run on mount to initialize, not when formData.releaseDate changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // Format date from date picker to "Month DD, YYYY"
-  const formatDate = (dateString: string): string => {
-    if (!dateString) return "";
-    const date = new Date(dateString);
-    if (isNaN(date.getTime())) return "";
-
-    const months = [
-      "January",
-      "February",
-      "March",
-      "April",
-      "May",
-      "June",
-      "July",
-      "August",
-      "September",
-      "October",
-      "November",
-      "December",
-    ];
-
-    const month = months[date.getMonth()];
-    const day = date.getDate();
-    const year = date.getFullYear();
-
-    return `${month} ${day}, ${year}`;
-  };
 
   // Validate URL
   const isValidUrl = (url: string): boolean => {
@@ -229,7 +233,8 @@ export default function AddGameDetailsModal({
     ];
 
     urlFields.forEach(({ key, value, label }) => {
-      if (value) {
+      // Only what was changed, so an old value can't block an unrelated edit.
+      if (value && changed(key) && !(key === "imageUrl" && isSitePath(value))) {
         if (!isValidUrl(value)) {
           errors[key] = `${label} must be a valid URL`;
           hasErrors = true;
@@ -355,6 +360,73 @@ export default function AddGameDetailsModal({
     });
   };
 
+  const slug = slugInput ?? slugify(formData.title);
+
+  const saveDirectly = async () => {
+    if (!csrfToken) {
+      showToast("Security token not ready. Please wait...", 3000, "error");
+      return;
+    }
+
+    const fields: Record<string, unknown> = { ...formData };
+    delete fields.submitterNotes;
+
+    let body: Record<string, unknown>;
+    if (mode === "add") {
+      if (!formData.title.trim() || !slugify(slug)) {
+        setError("Give the game a title and a page address.");
+        return;
+      }
+      body = { ...fields, slug: slugify(slug) };
+    } else {
+      const changes = Object.fromEntries(
+        Object.entries(fields).filter(([key]) => changed(key))
+      );
+      if (Object.keys(changes).length === 0) {
+        onClose();
+        return;
+      }
+      body = { changes };
+    }
+
+    setIsSubmitting(true);
+    try {
+      const response = await fetch(
+        mode === "add"
+          ? "/api/admin/games/add"
+          : `/api/admin/games/${encodeURIComponent(game.slug)}`,
+        {
+          method: mode === "add" ? "POST" : "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            "X-CSRF-Token": csrfToken,
+          },
+          body: JSON.stringify(body),
+        }
+      );
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || "Failed to save the game");
+      }
+      onSubmit();
+      onClose();
+      showToast(
+        mode === "add"
+          ? `${formData.title} added. It stays hidden until you enable it.`
+          : `${formData.title || game.title} saved`,
+        5000,
+        "success"
+      );
+    } catch (error) {
+      safeLog.error("Error saving game:", error);
+      // Shown in the form, which stays open with what was typed.
+      setError(error instanceof Error ? error.message : "Failed to save the game");
+      dialogRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -368,7 +440,10 @@ export default function AddGameDetailsModal({
     setError("");
 
     // DMCA Protection: Prevent download links if game is still being sold
-    if (formData.downloadLink) {
+    if (
+      formData.downloadLink &&
+      ["downloadLink", "remasteredName", "purchaseLink"].some(changed)
+    ) {
       if (formData.remasteredName) {
         setError(
           "Download links cannot be added for games with available remasters. This helps protect against DMCA issues. Please remove the remastered name or the download link."
@@ -391,12 +466,17 @@ export default function AddGameDetailsModal({
       return;
     }
 
+    if (mode !== "suggest") {
+      await saveDirectly();
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
       // Format release date if date picker was used
       const formattedReleaseDate = datePickerValue
-        ? formatDate(datePickerValue)
+        ? formatReleaseDate(datePickerValue)
         : formData.releaseDate || undefined;
 
       if (!csrfToken) {
@@ -466,17 +546,13 @@ export default function AddGameDetailsModal({
       });
 
       if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.message || "Failed to submit game details");
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || "Failed to submit game details");
       }
 
       onSubmit();
       onClose();
       
-      // Refresh UI
-      if (pathname === "/dashboard/games" || pathname === "/dashboard/game-submissions") {
-        router.refresh();
-      }
       router.refresh();
       showToast("Game submission submitted! Check your profile to track the review status.", 5000, "success");
     } catch (error) {
@@ -495,25 +571,40 @@ export default function AddGameDetailsModal({
 
   return (
     <div
-      className="fixed inset-0 bg-black/40 dark:bg-black/70 flex items-center justify-center z-50 p-4 overflow-y-auto"
-      onClick={onClose}
+      className="fixed inset-0 modal-scrim flex items-center justify-center z-50 p-4 overflow-y-auto"
+      onClick={requestClose}
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="game-form-title"
         className="bg-[rgb(var(--bg-card))] rounded-lg max-w-4xl w-full max-h-[90vh] overflow-y-auto border border-[rgb(var(--border-color))] my-8"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="sticky top-0 bg-[rgb(var(--bg-card))] border-b border-[rgb(var(--border-color))] p-6 flex items-center justify-between z-10">
           <div>
-            <h2 className="text-2xl font-bold text-[rgb(var(--text-primary))]">
-              Add Game Details
+            <h2
+              id="game-form-title"
+              className="text-2xl font-bold text-[rgb(var(--text-primary))]"
+            >
+              {mode === "add"
+                ? "Add a game"
+                : mode === "edit"
+                  ? "Edit game"
+                  : "Add Game Details"}
             </h2>
             <p className="text-[rgb(var(--text-secondary))] text-sm mt-1">
-              Help us fill in information for {game.title}
+              {mode === "add"
+                ? "A new catalog entry"
+                : mode === "edit"
+                  ? game.title
+                  : `Help us fill in information for ${game.title}`}
             </p>
           </div>
           <button
-            onClick={onClose}
+            onClick={requestClose}
             className="text-[rgb(var(--text-secondary))] hover:text-[rgb(var(--text-primary))] transition-colors"
             aria-label="Close modal"
           >
@@ -522,12 +613,16 @@ export default function AddGameDetailsModal({
         </div>
 
         {/* Form */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-6">
+        {/* Checked in code, which can tell changed fields from old ones */}
+        <form onSubmit={handleSubmit} noValidate className="p-6 space-y-6">
           {/* Info Box */}
           <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-500/30 rounded-lg p-4">
             <p className="text-blue-800 dark:text-blue-300 text-sm">
-              Fill in as much information as you can. All fields are optional.
-              Your submission will be reviewed before being published.
+              {mode === "add"
+                ? "Only the title and page address are needed. The game is added hidden, so you can finish it before enabling it."
+                : mode === "edit"
+                  ? "Changes are saved right away, without a review, and recorded in the audit log."
+                  : "Fill in as much information as you can. All fields are optional. Your submission will be reviewed before being published."}
             </p>
           </div>
 
@@ -570,10 +665,35 @@ export default function AddGameDetailsModal({
                 onChange={(e) =>
                   setFormData({ ...formData, title: e.target.value })
                 }
-                className="select-chevron w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10] border border-[rgb(var(--border-color))]"
+                className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link border border-[rgb(var(--border-color))]"
                 placeholder="Game title"
               />
             </div>
+
+            {mode === "add" && (
+              <div>
+                <label
+                  htmlFor="game-slug"
+                  className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2"
+                >
+                  Page address
+                </label>
+                <div className="flex items-center gap-2">
+                  <span className="text-sm text-[rgb(var(--text-muted))]">/games/</span>
+                  <input
+                    id="game-slug"
+                    type="text"
+                    value={slug}
+                    onChange={(e) =>
+                      setSlugInput(
+                        e.target.value.toLowerCase().replace(/[^a-z0-9-]+/g, "-")
+                      )
+                    }
+                    className="flex-1 min-w-0 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link border border-[rgb(var(--border-color))]"
+                  />
+                </div>
+              </div>
+            )}
 
             <div>
               <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
@@ -585,7 +705,7 @@ export default function AddGameDetailsModal({
                   setFormData({ ...formData, description: e.target.value })
                 }
                 rows={4}
-                className="select-chevron w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10] border border-[rgb(var(--border-color))]"
+                className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link border border-[rgb(var(--border-color))]"
                 placeholder="Brief description of the game"
               />
             </div>
@@ -603,13 +723,13 @@ export default function AddGameDetailsModal({
                     if (e.target.value) {
                       setFormData({
                         ...formData,
-                        releaseDate: formatDate(e.target.value),
+                        releaseDate: formatReleaseDate(e.target.value),
                       });
                     } else {
                       setFormData({ ...formData, releaseDate: "" });
                     }
                   }}
-                  className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10]"
+                  className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link"
                   min="1900-01-01"
                   max={new Date().toISOString().split("T")[0]}
                 />
@@ -630,7 +750,7 @@ export default function AddGameDetailsModal({
                   onChange={(e) =>
                     setFormData({ ...formData, developer: e.target.value })
                   }
-                  className="select-chevron w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10] border border-[rgb(var(--border-color))]"
+                  className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link border border-[rgb(var(--border-color))]"
                   placeholder="Developer name"
                 />
               </div>
@@ -645,7 +765,7 @@ export default function AddGameDetailsModal({
                   onChange={(e) =>
                     setFormData({ ...formData, publisher: e.target.value })
                   }
-                  className="select-chevron w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10] border border-[rgb(var(--border-color))]"
+                  className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link border border-[rgb(var(--border-color))]"
                   placeholder="Publisher name"
                 />
               </div>
@@ -655,7 +775,8 @@ export default function AddGameDetailsModal({
                   Image URL
                 </label>
                 <input
-                  type="url"
+                  type="text"
+                  inputMode="url"
                   value={formData.imageUrl}
                   onChange={(e) => {
                     setFormData({ ...formData, imageUrl: e.target.value });
@@ -665,14 +786,18 @@ export default function AddGameDetailsModal({
                     }
                   }}
                   onBlur={() => {
-                    if (formData.imageUrl && !isValidUrl(formData.imageUrl)) {
+                    if (
+                      formData.imageUrl &&
+                      !isSitePath(formData.imageUrl) &&
+                      !isValidUrl(formData.imageUrl)
+                    ) {
                       setUrlErrors({
                         ...urlErrors,
                         imageUrl: "Image URL must be a valid URL",
                       });
                     }
                   }}
-                  className={`w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10] ${
+                  className={`w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link ${
                     urlErrors.imageUrl ? "border border-red-500" : ""
                   }`}
                   placeholder="https://example.com/image.jpg"
@@ -686,7 +811,7 @@ export default function AddGameDetailsModal({
                     3:4 portrait cover (e.g. 600×800 or 900×1200)
                   </p>
                 )}
-                {formData.imageUrl && (
+                {formData.imageUrl && !isSitePath(formData.imageUrl) && (
                   <UrlSafetyIndicator
                     url={formData.imageUrl}
                     className="mt-1"
@@ -712,7 +837,7 @@ export default function AddGameDetailsModal({
                       handleAddItem("genres", currentGenre, setCurrentGenre);
                     }
                   }}
-                  className="flex-1 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10]"
+                  className="flex-1 min-w-0 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link"
                   placeholder="Add a genre"
                 />
                 <button
@@ -720,7 +845,7 @@ export default function AddGameDetailsModal({
                   onClick={() =>
                     handleAddItem("genres", currentGenre, setCurrentGenre)
                   }
-                  className="bg-[#107c10] hover:bg-[#0d6b0d] text-white px-4 py-2 rounded-lg transition-colors"
+                  className="bg-olive hover:bg-olive-hover text-white px-4 py-2 rounded-lg transition-colors"
                 >
                   <FaPlus />
                 </button>
@@ -769,7 +894,7 @@ export default function AddGameDetailsModal({
                       );
                     }
                   }}
-                  className="flex-1 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10]"
+                  className="flex-1 min-w-0 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link"
                   placeholder="Add a platform"
                 />
                 <button
@@ -781,7 +906,7 @@ export default function AddGameDetailsModal({
                       setCurrentPlatform
                     )
                   }
-                  className="bg-[#107c10] hover:bg-[#0d6b0d] text-white px-4 py-2 rounded-lg transition-colors"
+                  className="bg-olive hover:bg-olive-hover text-white px-4 py-2 rounded-lg transition-colors"
                 >
                   <FaPlus />
                 </button>
@@ -848,7 +973,7 @@ export default function AddGameDetailsModal({
                     });
                   }
                 }}
-                className="select-chevron w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10] border border-[rgb(var(--border-color))]"
+                className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link border border-[rgb(var(--border-color))]"
               >
                 <option value="">None</option>
                 <option value="Disc (SafeDisc/SecuROM/etc)">
@@ -878,7 +1003,7 @@ export default function AddGameDetailsModal({
                       });
                     }}
                     placeholder="Enter custom DRM..."
-                    className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 mt-2 focus:outline-none focus:ring-2 focus:ring-[#107c10]"
+                    className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 mt-2 focus:outline-none focus:ring-2 focus:ring-link"
                   />
                 )}
             </div>
@@ -899,7 +1024,7 @@ export default function AddGameDetailsModal({
                         | "SSA",
                     })
                   }
-                  className="select-chevron w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10] border border-[rgb(var(--border-color))]"
+                  className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link border border-[rgb(var(--border-color))]"
                 >
                   <option value="Legacy (5x5)">Legacy (5x5)</option>
                   <option value="Legacy (Per-Title)">Legacy (Per-Title)</option>
@@ -922,7 +1047,7 @@ export default function AddGameDetailsModal({
                         | "unsupported",
                     })
                   }
-                  className="select-chevron w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10] border border-[rgb(var(--border-color))]"
+                  className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link border border-[rgb(var(--border-color))]"
                 >
                   <option value="supported">Supported</option>
                   <option value="testing">Testing</option>
@@ -945,7 +1070,7 @@ export default function AddGameDetailsModal({
                 }
                 rows={2}
                 placeholder="Optional. Shown under the badges when this title needs extra activation guidance."
-                className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10]"
+                className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link"
               />
             </div>
           </div>
@@ -970,7 +1095,7 @@ export default function AddGameDetailsModal({
                   onBlur={(e) =>
                     handleUrlBlur("discordLink", e.target.value, "Discord Link")
                   }
-                  className={`w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10] ${
+                  className={`w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link ${
                     urlErrors.discordLink ? "border border-red-500" : ""
                   }`}
                   placeholder="https://discord.gg/..."
@@ -995,7 +1120,7 @@ export default function AddGameDetailsModal({
                   onBlur={(e) =>
                     handleUrlBlur("redditLink", e.target.value, "Reddit Link")
                   }
-                  className={`w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10] ${
+                  className={`w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link ${
                     urlErrors.redditLink ? "border border-red-500" : ""
                   }`}
                   placeholder="https://reddit.com/r/..."
@@ -1018,7 +1143,7 @@ export default function AddGameDetailsModal({
                   onBlur={(e) =>
                     handleUrlBlur("wikiLink", e.target.value, "Wiki Link")
                   }
-                  className={`w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10] ${
+                  className={`w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link ${
                     urlErrors.wikiLink ? "border border-red-500" : ""
                   }`}
                   placeholder="https://..."
@@ -1043,7 +1168,7 @@ export default function AddGameDetailsModal({
                   onBlur={(e) =>
                     handleUrlBlur("steamDBLink", e.target.value, "SteamDB Link")
                   }
-                  className={`w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10] ${
+                  className={`w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link ${
                     urlErrors.steamDBLink ? "border border-red-500" : ""
                   }`}
                   placeholder="https://steamdb.info/app/..."
@@ -1072,11 +1197,12 @@ export default function AddGameDetailsModal({
                       "Download Link"
                     )
                   }
-                  className={`w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10] ${
+                  className={`w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link ${
                     urlErrors.downloadLink ? "border border-red-500" : ""
                   }`}
                   placeholder="https://..."
                   disabled={
+                    !formData.downloadLink &&
                     !!(formData.remasteredName || formData.purchaseLink)
                   }
                 />
@@ -1122,7 +1248,7 @@ export default function AddGameDetailsModal({
                       "Purchase Link"
                     )
                   }
-                  className={`w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10] ${
+                  className={`w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link ${
                     urlErrors.purchaseLink ? "border border-red-500" : ""
                   }`}
                   placeholder="https://..."
@@ -1157,7 +1283,7 @@ export default function AddGameDetailsModal({
                       "GOG Dreamlist Link"
                     )
                   }
-                  className={`w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10] ${
+                  className={`w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link ${
                     urlErrors.gogDreamlistLink ? "border border-red-500" : ""
                   }`}
                   placeholder="https://..."
@@ -1186,7 +1312,7 @@ export default function AddGameDetailsModal({
                       "VirusTotal URL"
                     )
                   }
-                  className={`w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10] ${
+                  className={`w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link ${
                     urlErrors.virusTotalUrl ? "border border-red-500" : ""
                   }`}
                   placeholder="https://virustotal.com/..."
@@ -1226,7 +1352,7 @@ export default function AddGameDetailsModal({
                       );
                     }
                   }}
-                  className="flex-1 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10]"
+                  className="flex-1 min-w-0 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link"
                   placeholder="Add an instruction step"
                 />
                 <button
@@ -1238,7 +1364,7 @@ export default function AddGameDetailsModal({
                       setCurrentInstruction
                     )
                   }
-                  className="bg-[#107c10] hover:bg-[#0d6b0d] text-white px-4 py-2 rounded-lg transition-colors"
+                  className="bg-olive hover:bg-olive-hover text-white px-4 py-2 rounded-lg transition-colors"
                 >
                   <FaPlus />
                 </button>
@@ -1286,7 +1412,7 @@ export default function AddGameDetailsModal({
                       );
                     }
                   }}
-                  className="flex-1 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10]"
+                  className="flex-1 min-w-0 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link"
                   placeholder="Add a known issue"
                 />
                 <button
@@ -1294,7 +1420,7 @@ export default function AddGameDetailsModal({
                   onClick={() =>
                     handleAddItem("knownIssues", currentIssue, setCurrentIssue)
                   }
-                  className="bg-[#107c10] hover:bg-[#0d6b0d] text-white px-4 py-2 rounded-lg transition-colors"
+                  className="bg-olive hover:bg-olive-hover text-white px-4 py-2 rounded-lg transition-colors"
                 >
                   <FaPlus />
                 </button>
@@ -1338,7 +1464,7 @@ export default function AddGameDetailsModal({
                       handleAddItem("communityTips", currentTip, setCurrentTip);
                     }
                   }}
-                  className="flex-1 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10]"
+                  className="flex-1 min-w-0 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link"
                   placeholder="Add a community tip"
                 />
                 <button
@@ -1346,7 +1472,7 @@ export default function AddGameDetailsModal({
                   onClick={() =>
                     handleAddItem("communityTips", currentTip, setCurrentTip)
                   }
-                  className="bg-[#107c10] hover:bg-[#0d6b0d] text-white px-4 py-2 rounded-lg transition-colors"
+                  className="bg-olive hover:bg-olive-hover text-white px-4 py-2 rounded-lg transition-colors"
                 >
                   <FaPlus />
                 </button>
@@ -1402,7 +1528,7 @@ export default function AddGameDetailsModal({
                         : formData.isUnplayable,
                   });
                 }}
-                className="select-chevron w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10] border border-[rgb(var(--border-color))]"
+                className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link border border-[rgb(var(--border-color))]"
               >
                 <option value="">Select status...</option>
                 <option value="playable">Playable</option>
@@ -1427,7 +1553,7 @@ export default function AddGameDetailsModal({
                     isUnplayable: e.target.checked,
                   })
                 }
-                className="w-4 h-4 text-[#107c10] bg-[rgb(var(--bg-card-alt))] border-[rgb(var(--border-color))] rounded focus:ring-[#107c10] focus:ring-2"
+                className="w-4 h-4 text-link bg-[rgb(var(--bg-card-alt))] border-[rgb(var(--border-color))] rounded focus:ring-link focus:ring-2"
               />
               <label
                 htmlFor="isUnplayable"
@@ -1453,7 +1579,7 @@ export default function AddGameDetailsModal({
                       })
                     }
                     placeholder="e.g., Project Name"
-                    className="select-chevron w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10] border border-[rgb(var(--border-color))]"
+                    className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link border border-[rgb(var(--border-color))]"
                   />
                 </div>
                 <div>
@@ -1470,7 +1596,7 @@ export default function AddGameDetailsModal({
                       })
                     }
                     placeholder="https://example.com"
-                    className="select-chevron w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10] border border-[rgb(var(--border-color))]"
+                    className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link border border-[rgb(var(--border-color))]"
                   />
                   <p className="text-gray-600 dark:text-[rgb(var(--text-secondary))] text-xs mt-1">
                     Link to the community alternative&apos;s website or store
@@ -1497,7 +1623,7 @@ export default function AddGameDetailsModal({
                       })
                     }
                     placeholder="https://example.com/download"
-                    className="select-chevron w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10] border border-[rgb(var(--border-color))]"
+                    className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link border border-[rgb(var(--border-color))]"
                   />
                   <p className="text-gray-600 dark:text-[rgb(var(--text-secondary))] text-xs mt-1">
                     Direct download link for the community alternative (if
@@ -1533,7 +1659,7 @@ export default function AddGameDetailsModal({
                       })
                     }
                     placeholder="e.g., Remastered Name"
-                    className="select-chevron w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10] border border-[rgb(var(--border-color))]"
+                    className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link border border-[rgb(var(--border-color))]"
                   />
                 </div>
 
@@ -1551,7 +1677,7 @@ export default function AddGameDetailsModal({
                       })
                     }
                     placeholder="e.g., Platform Name"
-                    className="select-chevron w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10] border border-[rgb(var(--border-color))]"
+                    className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link border border-[rgb(var(--border-color))]"
                   />
                 </div>
               </div>
@@ -1559,6 +1685,7 @@ export default function AddGameDetailsModal({
           </div>
 
           {/* Submitter Notes */}
+          {mode === "suggest" && (
           <div>
             <label className="block text-sm font-medium text-[rgb(var(--text-primary))] mb-2">
               Additional Notes
@@ -1569,16 +1696,17 @@ export default function AddGameDetailsModal({
                 setFormData({ ...formData, submitterNotes: e.target.value })
               }
               rows={3}
-              className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#107c10]"
+              className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link"
               placeholder="Any additional information or context for reviewers..."
             />
           </div>
+          )}
 
           {/* Action Buttons */}
           <div className="flex gap-4 pt-4">
             <button
               type="button"
-              onClick={onClose}
+              onClick={requestClose}
               className="flex-1 bg-[rgb(var(--bg-card-alt))] hover:bg-[rgb(var(--bg-card))] text-[rgb(var(--text-primary))] font-semibold py-3 px-6 rounded-lg transition-colors border border-[rgb(var(--border-color))]"
               disabled={isSubmitting}
             >
@@ -1586,13 +1714,49 @@ export default function AddGameDetailsModal({
             </button>
             <button
               type="submit"
-              className="flex-1 bg-[#107c10] hover:bg-[#0d6b0d] text-white font-semibold py-3 px-6 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              className="flex-1 bg-olive hover:bg-olive-hover text-white font-semibold py-3 px-6 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               disabled={isSubmitting}
             >
-              {isSubmitting ? "Submitting..." : "Submit for Review"}
+              {mode === "suggest"
+                ? isSubmitting
+                  ? "Submitting..."
+                  : "Submit for Review"
+                : isSubmitting
+                  ? "Saving..."
+                  : mode === "add"
+                    ? "Add game"
+                    : "Save changes"}
             </button>
           </div>
         </form>
+
+        {confirmDiscard && (
+          <div
+            role="alert"
+            className="sticky bottom-0 z-20 flex flex-wrap items-center justify-between gap-3 border-t border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card))] p-4"
+          >
+            <p className="text-sm font-medium text-[rgb(var(--text-primary))]">
+              Discard what you typed?
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setConfirmDiscard(false)}
+                className="min-h-[44px] rounded-lg border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] px-4 text-sm font-medium text-[rgb(var(--text-primary))]"
+              >
+                Keep editing
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-h-[44px] rounded-lg bg-red-600 px-4 text-sm font-medium text-white hover:bg-red-700"
+              >
+                Discard
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

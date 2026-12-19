@@ -6,6 +6,9 @@ import { revalidatePath } from "next/cache";
 import { revalidateGameDerivedPaths } from "@/lib/revalidate-game-derived-paths";
 import { validateCSRFToken } from "@/lib/csrf";
 import { triggerPusherEvent, PUSHER_EVENTS } from "@/lib/pusher-server";
+import { logAdminChange } from "@/lib/admin-audit";
+import { getGameBySlug } from "@/lib/games-service";
+import { missingRequired } from "@/lib/game-completeness";
 
 // POST - Publish/enable a game (admin only)
 export async function POST(
@@ -58,13 +61,8 @@ export async function POST(
     }
 
     // Check if game has minimum required fields
-    const hasRequiredFields = 
-      game.title && 
-      game.releaseDate && 
-      game.developer && 
-      game.publisher;
-
-    if (!hasRequiredFields) {
+    const shown = (await getGameBySlug(sanitizedSlug)) ?? game;
+    if (missingRequired(shown).length > 0) {
       return NextResponse.json(
         { error: "Game does not have the minimum required fields to be published" },
         { status: 400 }
@@ -82,6 +80,16 @@ export async function POST(
         },
       }
     );
+
+    if (!game.featureEnabled) {
+      await logAdminChange(auth.user, {
+        field: "gamePublished",
+        title: game.title,
+        slug: sanitizedSlug,
+        oldValue: "Not published",
+        newValue: "Published",
+      });
+    }
 
     // Revalidate paths
     revalidatePath("/dashboard/games");

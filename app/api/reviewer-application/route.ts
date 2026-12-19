@@ -37,7 +37,12 @@ export async function POST(request: NextRequest) {
     // Check if user is already a reviewer or admin
     if (user.role !== "user") {
       return NextResponse.json(
-        { error: "You are already a reviewer or admin" },
+        {
+          error:
+            user.role === "openlive"
+              ? "OpenLIVE developer accounts can't apply to review: an account holds one role."
+              : "You are already a reviewer or admin",
+        },
         { status: 400 }
       );
     }

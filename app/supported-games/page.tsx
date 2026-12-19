@@ -1,24 +1,19 @@
 "use client";
 
-import { useState, useEffect, useMemo, useRef, Suspense } from "react";
+import { useState, useEffect, useMemo, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import {
-  ActivationType,
-  Game,
-  SupportStatus,
-} from "@/data/games";
+import { Game } from "@/data/games";
 import { useToast } from "@/components/ui/toast-context";
 import { useSession } from "next-auth/react";
 import { safeLog } from "@/lib/security";
 import {
-  FaSort,
-  FaSortUp,
-  FaSortDown,
   FaSearch,
   FaTimes,
   FaChevronLeft,
   FaChevronRight,
+  FaSortAlphaDown,
+  FaSortAlphaDownAlt,
 } from "react-icons/fa";
 import DisabledGamePrompt from "@/app/games/[slug]/DisabledGamePrompt";
 import AddGameDetailsModal from "@/components/AddGameDetailsModal";
@@ -29,12 +24,49 @@ import {
   ACTIVATION_FILTERS,
   STATUS_FILTERS,
 } from "@/components/GameBadges";
+import { GAMES_VIEW_KEY } from "@/components/BackToGames";
 import { usePusherChannel } from "@/hooks/usePusherChannel";
 import { PUSHER_EVENTS } from "@/lib/pusher-client";
+import { useListMotion } from "@/hooks/useListMotion";
 
-const isGameFeatureEnabled = (game: Game): boolean => !!game.featureEnabled;
+const GAMES_PER_PAGE = 12;
+const GRID_CLASS = "grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-4 lg:grid-cols-4";
+const CARD_CLASS =
+  "group flex flex-col overflow-hidden rounded-lg border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card))] shadow-sm transition-shadow hover:border-link hover:shadow-md focus:outline-none focus:ring-2 focus:ring-link/40";
+const PAGER_CLASS =
+  "inline-flex items-center gap-1 rounded-md bg-olive px-3 py-2 text-sm text-white hover:bg-olive-hover disabled:cursor-not-allowed disabled:bg-[rgb(var(--bg-card-alt))] disabled:text-[rgb(var(--text-muted))]";
 
-type SortDirection = "asc" | "desc";
+// Kept between visits so coming back from a game shows the list at once, and
+// the browser can put the page back where it was scrolled.
+let cachedGames: Game[] | null = null;
+
+/** Change the list's view in the address bar without reloading the page. */
+function updateView(change: (params: URLSearchParams) => void) {
+  const params = new URLSearchParams(window.location.search);
+  change(params);
+  const query = params.toString();
+  window.history.replaceState(
+    null,
+    "",
+    query ? `${window.location.pathname}?${query}` : window.location.pathname
+  );
+}
+
+function setParam(params: URLSearchParams, key: string, value: string) {
+  if (value) params.set(key, value);
+  else params.delete(key);
+}
+
+function toggleFilter(key: "activation" | "status", value: string) {
+  updateView((params) => {
+    const current = params.get(key)?.split(",").filter(Boolean) ?? [];
+    const next = current.includes(value)
+      ? current.filter((v) => v !== value)
+      : [...current, value];
+    setParam(params, key, next.join(","));
+    params.delete("page");
+  });
+}
 
 function FilterChip({
   active,
@@ -53,10 +85,10 @@ function FilterChip({
       onClick={onClick}
       title={description}
       aria-pressed={active}
-      className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-[#107c10]/40 ${
+      className={`whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-link/40 ${
         active
-          ? "border-[#107c10] bg-[#107c10] text-white"
-          : "border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-secondary))] hover:border-[#107c10] hover:text-[rgb(var(--text-primary))]"
+          ? "border-link bg-olive text-white"
+          : "border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card))] text-[rgb(var(--text-secondary))] hover:border-link hover:text-[rgb(var(--text-primary))]"
       }`}
     >
       {label}
@@ -64,34 +96,82 @@ function FilterChip({
   );
 }
 
+/** Placeholder cards in the shape of the real page. */
+function LoadingGames() {
+  const block =
+    "animate-pulse motion-reduce:animate-none bg-[rgb(var(--bg-card-alt))]";
+
+  return (
+    <div className="container mx-auto px-4 py-6 md:py-8">
+      <div className="max-w-6xl mx-auto" role="status">
+        <span className="sr-only">Loading games</span>
+        <div aria-hidden>
+          <div className={`mb-4 h-9 w-56 rounded-md ${block}`} />
+          <div className={`mb-3 h-11 rounded-md ${block}`} />
+          <div className={`mb-5 h-8 w-2/3 rounded-full ${block}`} />
+          <div className={GRID_CLASS}>
+            {Array.from({ length: 8 }, (_, i) => (
+              <div
+                key={i}
+                className="overflow-hidden rounded-lg border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card))]"
+              >
+                <div className={`aspect-[3/4] ${block}`} />
+                <div className="space-y-2 p-3 md:p-4">
+                  <div className={`h-4 w-3/4 rounded ${block}`} />
+                  <div className={`h-5 w-1/2 rounded ${block}`} />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function SupportedGamesContent() {
   const { showToast } = useToast();
   const { data: session } = useSession();
   const searchParams = useSearchParams();
-  const [games, setGames] = useState<Game[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [activationFilters, setActivationFilters] = useState<ActivationType[]>(
-    []
-  );
-  const [statusFilters, setStatusFilters] = useState<SupportStatus[]>([]);
-  const [currentPage, setCurrentPage] = useState(1);
-  const gamesPerPage = 12;
+  const [games, setGames] = useState<Game[]>(() => cachedGames ?? []);
+  const [loading, setLoading] = useState(() => cachedGames === null);
   const [selectedDisabledGame, setSelectedDisabledGame] = useState<Game | null>(
     null
   );
   const [showAddDetailsModal, setShowAddDetailsModal] = useState(false);
   const [refreshGamesTrigger, setRefreshGamesTrigger] = useState(0);
-  const [initializedFromQuery, setInitializedFromQuery] = useState(false);
-  const skipScrollOnMount = useRef(true);
+
+  // The address bar holds the view, so it survives a visit to a game page and
+  // follows searches made from the navbar.
+  const activationParam = searchParams.get("activation") ?? "";
+  const statusParam = searchParams.get("status") ?? "";
+  const sortDescending = searchParams.get("sort") === "desc";
+  const requestedPage = Math.max(1, Number(searchParams.get("page")) || 1);
+  const urlQuery = searchParams.get("q") ?? "";
+
+  // The field keeps its own value so typing stays smooth, and adopts the
+  // address bar's when that changes from somewhere else.
+  const [searchQuery, setSearchQuery] = useState(urlQuery);
+  const [seenQuery, setSeenQuery] = useState(urlQuery);
+  if (urlQuery !== seenQuery) {
+    setSeenQuery(urlQuery);
+    setSearchQuery(urlQuery);
+  }
+
+  const activationFilters = useMemo(() => {
+    const picked = activationParam.split(",");
+    return ACTIVATION_FILTERS.map((f) => f.value).filter((v) =>
+      picked.includes(v)
+    );
+  }, [activationParam]);
+  const statusFilters = useMemo(() => {
+    const picked = statusParam.split(",");
+    return STATUS_FILTERS.map((f) => f.value).filter((v) => picked.includes(v));
+  }, [statusParam]);
 
   useEffect(() => {
-    if (initializedFromQuery) return;
-    const q = searchParams.get("q");
-    if (q) setSearchQuery(q);
-    setInitializedFromQuery(true);
-  }, [searchParams, initializedFromQuery]);
+    sessionStorage.setItem(GAMES_VIEW_KEY, searchParams.toString());
+  }, [searchParams]);
 
   useEffect(() => {
     let isMounted = true;
@@ -103,6 +183,7 @@ function SupportedGamesContent() {
         });
         if (response.ok && isMounted) {
           const data = await response.json();
+          cachedGames = data;
           setGames(data);
         } else if (isMounted) {
           safeLog.error("Failed to fetch games");
@@ -138,30 +219,21 @@ function SupportedGamesContent() {
     return () => window.removeEventListener("focus", onFocus);
   }, []);
 
-  const toggleActivationFilter = (value: ActivationType) => {
-    setActivationFilters((prev) =>
-      prev.includes(value) ? prev.filter((v) => v !== value) : [...prev, value]
-    );
-    setCurrentPage(1);
-  };
-
-  const toggleStatusFilter = (value: SupportStatus) => {
-    setStatusFilters((prev) =>
-      prev.includes(value) ? prev.filter((v) => v !== value) : [...prev, value]
-    );
-    setCurrentPage(1);
-  };
-
-  const clearSearch = () => {
-    setSearchQuery("");
-    setCurrentPage(1);
+  const changeSearch = (value: string) => {
+    setSearchQuery(value);
+    updateView((params) => {
+      setParam(params, "q", value);
+      params.delete("page");
+    });
   };
 
   const clearFilters = () => {
-    setActivationFilters([]);
-    setStatusFilters([]);
     setSearchQuery("");
-    setCurrentPage(1);
+    updateView((params) => {
+      for (const key of ["q", "activation", "status", "page"]) {
+        params.delete(key);
+      }
+    });
   };
 
   const filteredGames = useMemo(() => {
@@ -202,31 +274,30 @@ function SupportedGamesContent() {
     return [...filteredGames].sort((a, b) => {
       const aValue = a.title.toLowerCase();
       const bValue = b.title.toLowerCase();
-      if (aValue < bValue) return sortDirection === "asc" ? -1 : 1;
-      if (aValue > bValue) return sortDirection === "asc" ? 1 : -1;
+      if (aValue < bValue) return sortDescending ? 1 : -1;
+      if (aValue > bValue) return sortDescending ? -1 : 1;
       return 0;
     });
-  }, [filteredGames, sortDirection]);
+  }, [filteredGames, sortDescending]);
 
-  const indexOfLastGame = currentPage * gamesPerPage;
-  const indexOfFirstGame = indexOfLastGame - gamesPerPage;
-  const currentGames = sortedGames.slice(indexOfFirstGame, indexOfLastGame);
-  const totalPages = Math.max(1, Math.ceil(sortedGames.length / gamesPerPage));
-
-  useEffect(() => {
-    if (currentPage > totalPages) setCurrentPage(1);
-  }, [currentPage, totalPages]);
-
-  useEffect(() => {
-    if (skipScrollOnMount.current) {
-      skipScrollOnMount.current = false;
-      return;
-    }
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }, [currentPage]);
+  const totalPages = Math.max(
+    1,
+    Math.ceil(sortedGames.length / GAMES_PER_PAGE)
+  );
+  const currentPage = Math.min(requestedPage, totalPages);
+  const currentGames = sortedGames.slice(
+    (currentPage - 1) * GAMES_PER_PAGE,
+    currentPage * GAMES_PER_PAGE
+  );
+  const gridRef = useListMotion(loading ? requestedPage : currentPage);
 
   const goToPage = (page: number) => {
-    setCurrentPage(Math.min(Math.max(1, page), totalPages));
+    const next = Math.min(Math.max(1, page), totalPages);
+    updateView((params) =>
+      setParam(params, "page", next > 1 ? String(next) : "")
+    );
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    window.scrollTo({ top: 0, behavior: reduceMotion.matches ? "auto" : "smooth" });
   };
 
   const hasActiveFilters =
@@ -234,253 +305,229 @@ function SupportedGamesContent() {
     activationFilters.length > 0 ||
     statusFilters.length > 0;
 
-  if (loading) {
-    return (
-      <div className="container mx-auto px-4 py-8">
-        <div className="max-w-6xl mx-auto">
-          <div className="bg-[rgb(var(--bg-card))] p-8 rounded-lg shadow-xl">
-            <div className="text-center text-[rgb(var(--text-primary))]">
-              Loading games...
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  if (loading) return <LoadingGames />;
 
   return (
-    <div className="container mx-auto px-4 py-8">
+    <div className="container mx-auto px-4 py-6 md:py-8">
       <div className="max-w-6xl mx-auto">
-        <div className="bg-[rgb(var(--bg-card))] p-6 md:p-8 rounded-lg shadow-xl">
-          <div className="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <h1 className="text-3xl font-bold text-[rgb(var(--text-primary))]">
-              Supported Games
-            </h1>
+        <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <h1 className="text-2xl md:text-3xl font-bold text-[rgb(var(--text-primary))]">
+            Games
+          </h1>
+          <p
+            className="text-sm text-[rgb(var(--text-secondary))]"
+            aria-live="polite"
+          >
+            {sortedGames.length === games.length
+              ? `${games.length} games`
+              : `${sortedGames.length} of ${games.length} games`}
+          </p>
+        </div>
+
+        <div className="mb-3 flex gap-2">
+          <div className="relative min-w-0 flex-1">
+            <input
+              type="search"
+              placeholder="Search games..."
+              className="w-full bg-[rgb(var(--bg-card))] text-[rgb(var(--text-primary))] border border-[rgb(var(--border-color))] rounded-md py-2.5 pl-10 pr-10 focus:outline-none focus:border-link focus:ring-2 focus:ring-link/20 [&::-webkit-search-cancel-button]:hidden"
+              value={searchQuery}
+              onChange={(e) => changeSearch(e.target.value)}
+              aria-label="Search games"
+            />
+            <FaSearch
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-[rgb(var(--text-muted))]"
+              aria-hidden
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => changeSearch("")}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[rgb(var(--text-muted))] hover:text-[rgb(var(--text-primary))]"
+                aria-label="Clear search"
+              >
+                <FaTimes />
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              updateView((params) => {
+                setParam(params, "sort", sortDescending ? "" : "desc");
+                params.delete("page");
+              })
+            }
+            className="inline-flex shrink-0 items-center gap-2 rounded-md border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card))] px-3 text-sm text-[rgb(var(--text-secondary))] hover:text-[rgb(var(--text-primary))] focus:outline-none focus:ring-2 focus:ring-link/40"
+            title={sortDescending ? "Sort A to Z" : "Sort Z to A"}
+          >
+            {sortDescending ? (
+              <FaSortAlphaDownAlt aria-hidden />
+            ) : (
+              <FaSortAlphaDown aria-hidden />
+            )}
+            <span className="sr-only">Sorted </span>
+            {sortDescending ? "Z–A" : "A–Z"}
+          </button>
+        </div>
+
+        <div className="mb-5 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div
+            className="flex flex-wrap gap-2"
+            role="group"
+            aria-label="Activation type"
+          >
+            {ACTIVATION_FILTERS.map((filter) => (
+              <FilterChip
+                key={filter.value}
+                label={filter.label}
+                description={filter.description}
+                active={activationFilters.includes(filter.value)}
+                onClick={() => toggleFilter("activation", filter.value)}
+              />
+            ))}
+          </div>
+          <span
+            className="hidden md:block h-5 w-px bg-[rgb(var(--border-color))]"
+            aria-hidden
+          />
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Status">
+            {STATUS_FILTERS.map((filter) => (
+              <FilterChip
+                key={filter.value}
+                label={filter.label}
+                description={filter.description}
+                active={statusFilters.includes(filter.value)}
+                onClick={() => toggleFilter("status", filter.value)}
+              />
+            ))}
+          </div>
+          {hasActiveFilters && (
             <button
               type="button"
-              onClick={() =>
-                setSortDirection((d) => (d === "asc" ? "desc" : "asc"))
-              }
-              className="inline-flex items-center gap-2 self-start rounded-md border border-[rgb(var(--border-color))] px-3 py-2 text-sm text-[rgb(var(--text-secondary))] hover:text-[rgb(var(--text-primary))] focus:outline-none focus:ring-2 focus:ring-[#107c10]/40"
-              aria-label={`Sort by title ${
-                sortDirection === "asc" ? "descending" : "ascending"
-              }`}
+              onClick={clearFilters}
+              className="text-sm text-link hover:underline"
             >
-              Title
-              {sortDirection === "asc" ? (
-                <FaSortUp aria-hidden />
-              ) : (
-                <FaSortDown aria-hidden />
-              )}
-              <FaSort className="text-[rgb(var(--text-muted))]" aria-hidden />
+              Clear filters
             </button>
-          </div>
+          )}
+        </div>
 
-          <div className="mb-6 p-3 rounded-lg bg-[rgb(var(--bg-card-alt))] border border-[rgb(var(--border-color))] text-center text-sm text-[rgb(var(--text-secondary))]">
-            Have suggestions for the platform or game detail pages? Let us know
-            on the{" "}
-            <Link
-              href="https://discord.gg/PR75T8xMWS"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-[#107c10] hover:text-[#0e6b0e] underline"
-            >
-              community Discord
-            </Link>
-            .
-          </div>
-
-          <div className="mb-4">
-            <div className="relative">
-              <input
-                type="search"
-                placeholder="Search games..."
-                className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] border border-[rgb(var(--border-color))] rounded-md py-2.5 pl-10 pr-10 focus:outline-none focus:border-[#107c10] focus:ring-2 focus:ring-[#107c10]/20"
-                value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setCurrentPage(1);
-                }}
-                aria-label="Search games"
-              />
-              <FaSearch
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-[rgb(var(--text-muted))]"
-                aria-hidden
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={clearSearch}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[rgb(var(--text-muted))] hover:text-[rgb(var(--text-primary))]"
-                  aria-label="Clear search"
-                >
-                  <FaTimes />
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="mb-6 space-y-3">
-            <div>
-              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[rgb(var(--text-muted))]">
-                Activation type
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {ACTIVATION_FILTERS.map((filter) => (
-                  <FilterChip
-                    key={filter.value}
-                    label={filter.label}
-                    description={filter.description}
-                    active={activationFilters.includes(filter.value)}
-                    onClick={() => toggleActivationFilter(filter.value)}
-                  />
-                ))}
-              </div>
-            </div>
-            <div>
-              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[rgb(var(--text-muted))]">
-                Status
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {STATUS_FILTERS.map((filter) => (
-                  <FilterChip
-                    key={filter.value}
-                    label={filter.label}
-                    description={filter.description}
-                    active={statusFilters.includes(filter.value)}
-                    onClick={() => toggleStatusFilter(filter.value)}
-                  />
-                ))}
-              </div>
-            </div>
+        {currentGames.length === 0 ? (
+          <div className="py-16 text-center text-[rgb(var(--text-secondary))]">
+            <p className="mb-2">No games match your search or filters.</p>
+            <p className="mb-4 text-sm">
+              Games marked Help Needed still need community details. Try a
+              different title, or clear filters to browse everything.
+            </p>
             {hasActiveFilters && (
               <button
                 type="button"
                 onClick={clearFilters}
-                className="text-sm text-[#107c10] hover:underline"
+                className="text-link font-medium hover:underline"
               >
                 Clear filters
               </button>
             )}
           </div>
-
-          {currentGames.length === 0 ? (
-            <div className="py-16 text-center text-[rgb(var(--text-secondary))]">
-              <p className="mb-2">No games match your search or filters.</p>
-              <p className="mb-4 text-sm">
-                Games marked Help Needed still need community details. Try a
-                different title, or clear filters to browse everything.
-              </p>
-              {hasActiveFilters && (
-                <button
-                  type="button"
-                  onClick={clearFilters}
-                  className="text-[#107c10] font-medium hover:underline"
-                >
-                  Clear filters
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {currentGames.map((game) => {
-                const enabled = isGameFeatureEnabled(game);
-                const cardInner = (
-                  <>
-                    <div className="relative aspect-[3/4] w-full overflow-hidden bg-[rgb(var(--bg-card-alt))]">
-                      <GameImage
-                        src={game.imageUrl}
-                        alt={`${game.title} cover art`}
-                        fill
-                        className="object-cover"
-                      />
+        ) : (
+          <div ref={gridRef} className={GRID_CLASS}>
+            {currentGames.map((game) => {
+              const enabled = !!game.featureEnabled;
+              const cardInner = (
+                <>
+                  <div className="relative aspect-[3/4] w-full overflow-hidden bg-[rgb(var(--bg-card-alt))]">
+                    <GameImage
+                      src={game.imageUrl}
+                      alt={`${game.title} cover art`}
+                      fill
+                      className="object-cover"
+                    />
+                  </div>
+                  <div className="flex flex-1 flex-col gap-2 p-3 md:p-4">
+                    <h2 className="text-sm md:text-base font-semibold text-[rgb(var(--text-primary))] line-clamp-2 group-hover:text-link">
+                      {game.title}
+                    </h2>
+                    <div className="mt-auto flex flex-wrap gap-1.5">
+                      <ActivationBadge type={game.activationType} />
+                      <StatusBadge status={game.status} />
+                      {!enabled && (
+                        <span className="text-xs font-medium text-amber-600 dark:text-amber-400 self-center">
+                          Help Needed
+                        </span>
+                      )}
                     </div>
-                    <div className="flex flex-1 flex-col gap-2 p-4">
-                      <h2 className="text-base font-semibold text-[rgb(var(--text-primary))] line-clamp-2 group-hover:text-[#107c10]">
-                        {game.title}
-                        {!enabled && (
-                          <span className="ml-2 text-xs font-medium text-amber-600 dark:text-amber-400">
-                            (Help Needed)
-                          </span>
-                        )}
-                      </h2>
-                      <div className="mt-auto flex flex-wrap gap-2">
-                        <ActivationBadge type={game.activationType} />
-                        <StatusBadge status={game.status} />
-                      </div>
-                    </div>
-                  </>
-                );
+                  </div>
+                </>
+              );
 
-                if (enabled) {
-                  return (
-                    <Link
-                      key={game.slug}
-                      href={`/games/${game.slug}`}
-                      className="group flex flex-col overflow-hidden rounded-lg border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] transition-shadow hover:border-[#107c10] hover:shadow-md focus:outline-none focus:ring-2 focus:ring-[#107c10]/40"
-                    >
-                      {cardInner}
-                    </Link>
-                  );
-                }
-
+              if (enabled) {
                 return (
-                  <button
+                  <Link
                     key={game.slug}
-                    type="button"
-                    onClick={() => setSelectedDisabledGame(game)}
-                    className="group flex flex-col overflow-hidden rounded-lg border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] text-left transition-shadow hover:border-[#107c10] hover:shadow-md focus:outline-none focus:ring-2 focus:ring-[#107c10]/40"
+                    data-flip={game.slug}
+                    href={`/games/${game.slug}`}
+                    className={CARD_CLASS}
                   >
                     {cardInner}
-                  </button>
+                  </Link>
                 );
-              })}
-            </div>
-          )}
+              }
 
-          {sortedGames.length > 0 && (
-            <div className="mt-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-              <div className="text-sm text-[rgb(var(--text-secondary))]">
-                Showing {indexOfFirstGame + 1}-
-                {Math.min(indexOfLastGame, sortedGames.length)} of{" "}
-                {sortedGames.length} games
-              </div>
-              <div className="flex items-center justify-center gap-3">
+              return (
                 <button
+                  key={game.slug}
+                  data-flip={game.slug}
                   type="button"
-                  onClick={() => goToPage(currentPage - 1)}
-                  disabled={currentPage === 1}
-                  className={`inline-flex items-center gap-1 rounded-md px-3 py-2 text-sm ${
-                    currentPage === 1
-                      ? "bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-muted))] cursor-not-allowed"
-                      : "bg-[#107c10] text-white hover:bg-[#0e6b0e]"
-                  }`}
-                  aria-label="Previous page"
+                  onClick={() => setSelectedDisabledGame(game)}
+                  className={`${CARD_CLASS} text-left`}
                 >
-                  <FaChevronLeft size={12} />
-                  Previous
+                  {cardInner}
                 </button>
-                <span className="text-sm text-[rgb(var(--text-secondary))]">
-                  Page {currentPage} of {totalPages}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => goToPage(currentPage + 1)}
-                  disabled={currentPage === totalPages}
-                  className={`inline-flex items-center gap-1 rounded-md px-3 py-2 text-sm ${
-                    currentPage === totalPages
-                      ? "bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-muted))] cursor-not-allowed"
-                      : "bg-[#107c10] text-white hover:bg-[#0e6b0e]"
-                  }`}
-                  aria-label="Next page"
-                >
-                  Next
-                  <FaChevronRight size={12} />
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
+              );
+            })}
+          </div>
+        )}
+
+        {totalPages > 1 && (
+          <div className="mt-6 flex items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => goToPage(currentPage - 1)}
+              disabled={currentPage === 1}
+              className={PAGER_CLASS}
+              aria-label="Previous page"
+            >
+              <FaChevronLeft size={12} />
+              Previous
+            </button>
+            <span className="text-sm text-[rgb(var(--text-secondary))]">
+              Page {currentPage} of {totalPages}
+            </span>
+            <button
+              type="button"
+              onClick={() => goToPage(currentPage + 1)}
+              disabled={currentPage === totalPages}
+              className={PAGER_CLASS}
+              aria-label="Next page"
+            >
+              Next
+              <FaChevronRight size={12} />
+            </button>
+          </div>
+        )}
+
+        <p className="mt-8 text-center text-sm text-[rgb(var(--text-muted))]">
+          Suggestions for the platform or game pages? Tell us on the{" "}
+          <Link
+            href="https://discord.gg/PR75T8xMWS"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-link hover:text-link-hover underline"
+          >
+            community Discord
+          </Link>
+          .
+        </p>
       </div>
 
       {selectedDisabledGame && (
@@ -519,19 +566,7 @@ function SupportedGamesContent() {
 
 export default function SupportedGames() {
   return (
-    <Suspense
-      fallback={
-        <div className="container mx-auto px-4 py-8">
-          <div className="max-w-6xl mx-auto">
-            <div className="bg-[rgb(var(--bg-card))] p-8 rounded-lg shadow-xl">
-              <div className="text-center text-[rgb(var(--text-primary))]">
-                Loading games...
-              </div>
-            </div>
-          </div>
-        </div>
-      }
-    >
+    <Suspense fallback={<LoadingGames />}>
       <SupportedGamesContent />
     </Suspense>
   );

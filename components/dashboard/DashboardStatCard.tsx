@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import CountUp from "@/components/motion/CountUp";
 
 interface DashboardStatCardProps {
   href?: string;
@@ -20,7 +21,7 @@ function StatValue({ value, loaded }: { value?: number; loaded: boolean }) {
       />
     );
   }
-  return <>{value ?? 0}</>;
+  return <CountUp value={value ?? 0} />;
 }
 
 export default function DashboardStatCard({
@@ -36,13 +37,10 @@ export default function DashboardStatCard({
     href
       ? "hover:border-[rgb(var(--color-primary))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--color-primary))]/30"
       : ""
-  } ${emphasize ? "ring-1 ring-[rgb(var(--color-primary))]/25" : ""}`;
+  } ${emphasize ? "ring-1 ring-[rgb(var(--color-primary))]/40" : ""}`;
 
   const content = (
     <>
-      {emphasize && (
-        <span className="absolute left-0 top-3 bottom-3 w-0.5 rounded-full bg-[rgb(var(--color-primary))]" />
-      )}
       <div className="flex items-center justify-between gap-2 mb-2">
         <h3 className="dashboard-label">{title}</h3>
         <span className="text-[rgb(var(--text-muted))] shrink-0">{icon}</span>

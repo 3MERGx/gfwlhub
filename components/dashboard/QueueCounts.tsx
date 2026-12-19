@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import AnchoredPopover from "@/components/AnchoredPopover";
+import CountUp from "@/components/motion/CountUp";
 
 interface QueueCountItem {
   label: string;
@@ -9,10 +10,16 @@ interface QueueCountItem {
   tone?: "default" | "warning" | "success" | "danger";
   /** Shown via (i) — use for jargon like Superseded, not obvious labels. */
   description?: string;
+  /** Makes the count a filter button. Don't combine with `description`. */
+  onSelect?: () => void;
+  /** Whether that filter is on */
+  active?: boolean;
 }
 
 interface QueueCountsProps {
   items: QueueCountItem[];
+  /** Holds the space for the numbers instead of showing zeros */
+  loading?: boolean;
 }
 
 const TONE_CLASS: Record<NonNullable<QueueCountItem["tone"]>, string> = {
@@ -118,22 +125,53 @@ function StatHint({ text }: { text: string }) {
   );
 }
 
-export default function QueueCounts({ items }: QueueCountsProps) {
+export default function QueueCounts({ items, loading }: QueueCountsProps) {
   return (
-    <div className="flex flex-wrap gap-x-6 gap-y-2 mb-5">
-      {items.map((item) => (
-        <div key={item.label} className="min-w-[4.5rem]">
-          <p className="dashboard-label mb-0.5 inline-flex items-center">
-            {item.label}
-            {item.description ? <StatHint text={item.description} /> : null}
-          </p>
+    <div
+      className={`flex flex-wrap mb-5 ${
+        items.some((item) => item.onSelect) ? "gap-2" : "gap-x-6 gap-y-2"
+      }`}
+    >
+      {items.map((item) => {
+        const value = (
           <p
             className={`dashboard-stat-value text-lg ${TONE_CLASS[item.tone ?? "default"]}`}
           >
-            {item.value}
+            {loading ? (
+              <span className="inline-block h-5 w-8 animate-pulse rounded bg-[rgb(var(--bg-card-alt))] align-middle" />
+            ) : (
+              <CountUp value={item.value} />
+            )}
           </p>
-        </div>
-      ))}
+        );
+        if (item.onSelect) {
+          return (
+            <button
+              key={item.label}
+              type="button"
+              onClick={item.onSelect}
+              aria-pressed={item.active}
+              className={`min-w-[5.5rem] rounded-lg border px-3 py-2 text-left transition-colors ${
+                item.active
+                  ? "border-[rgb(var(--color-primary))] bg-[rgba(var(--color-primary),0.14)]"
+                  : "border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card))] hover:border-[rgb(var(--color-primary))]"
+              }`}
+            >
+              <span className="dashboard-label mb-0.5 block">{item.label}</span>
+              {value}
+            </button>
+          );
+        }
+        return (
+          <div key={item.label} className="min-w-[4.5rem]">
+            <p className="dashboard-label mb-0.5 inline-flex items-center">
+              {item.label}
+              {item.description ? <StatHint text={item.description} /> : null}
+            </p>
+            {value}
+          </div>
+        );
+      })}
     </div>
   );
 }

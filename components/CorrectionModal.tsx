@@ -16,6 +16,7 @@ import { Game } from "@/data/games";
 import { CorrectionField } from "@/types/crowdsource";
 import UrlSafetyIndicator from "@/components/UrlSafetyIndicator";
 import { getUrlValidationError } from "@/lib/url-validation";
+import { formatReleaseDate, toDateInputValue } from "@/lib/release-date";
 import { useCSRF } from "@/hooks/useCSRF";
 import {
   isNsfwDomainBlocked,
@@ -26,6 +27,7 @@ import {
   getFieldDisplayName,
 } from "@/lib/field-display";
 import CoverImagePreview from "@/components/CoverImagePreview";
+import ConfirmDialog from "@/components/ConfirmDialog";
 
 interface CorrectionModalProps {
   game: Game;
@@ -61,6 +63,9 @@ export default function CorrectionModal({
   const [newValue, setNewValue] = useState("");
   const [reason, setReason] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [pendingDiscard, setPendingDiscard] = useState<"close" | "reset" | null>(
+    null
+  );
   const [error, setError] = useState("");
   const [urlError, setUrlError] = useState("");
   const [datePickerValue, setDatePickerValue] = useState<string>("");
@@ -84,29 +89,6 @@ export default function CorrectionModal({
     useState<string>("");
   const [relatedRemasteredPlatform, setRelatedRemasteredPlatform] =
     useState<string>("");
-
-  const formatDate = (dateString: string): string => {
-    if (!dateString) return "";
-    const date = new Date(dateString);
-    if (isNaN(date.getTime())) return "";
-
-    const months = [
-      "January",
-      "February",
-      "March",
-      "April",
-      "May",
-      "June",
-      "July",
-      "August",
-      "September",
-      "October",
-      "November",
-      "December",
-    ];
-
-    return `${months[date.getMonth()]} ${date.getDate()}, ${date.getFullYear()}`;
-  };
 
   const isValidUrl = (url: string): boolean => {
     if (!url || url.trim() === "") return true;
@@ -313,13 +295,10 @@ export default function CorrectionModal({
       } else if (selectedField === "releaseDate") {
         const currentDate = getFieldValue("releaseDate");
         if (currentDate && typeof currentDate === "string") {
-          const parsed = new Date(currentDate);
-          if (!isNaN(parsed.getTime())) {
-            const year = parsed.getFullYear();
-            const month = String(parsed.getMonth() + 1).padStart(2, "0");
-            const day = String(parsed.getDate()).padStart(2, "0");
-            setDatePickerValue(`${year}-${month}-${day}`);
-            setNewValue(formatDate(`${year}-${month}-${day}`));
+          const picked = toDateInputValue(currentDate);
+          if (picked) {
+            setDatePickerValue(picked);
+            setNewValue(formatReleaseDate(picked));
           } else {
             setDatePickerValue("");
             setNewValue("");
@@ -422,7 +401,7 @@ export default function CorrectionModal({
       return JSON.stringify(instructions) !== JSON.stringify(currentArr);
     }
     if (field === "releaseDate") {
-      const formatted = datePickerValue ? formatDate(datePickerValue) : "";
+      const formatted = datePickerValue ? formatReleaseDate(datePickerValue) : "";
       return formatted !== (typeof current === "string" ? current : "");
     }
     if (field === "additionalDRM") {
@@ -463,17 +442,16 @@ export default function CorrectionModal({
 
   const requestClose = useCallback(() => {
     if (isDirty) {
-      const confirmed = window.confirm(
-        "You have unsaved changes. Discard this correction?"
-      );
-      if (!confirmed) return;
+      setPendingDiscard("close");
+      return;
     }
     onClose();
   }, [isDirty, onClose]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      // The discard dialog handles its own Escape.
+      if (e.key === "Escape" && !e.defaultPrevented) {
         e.preventDefault();
         requestClose();
       }
@@ -761,7 +739,7 @@ export default function CorrectionModal({
       let processedNewValue: string | string[] | boolean | null;
       if (field === "releaseDate") {
         processedNewValue = datePickerValue
-          ? formatDate(datePickerValue)
+          ? formatReleaseDate(datePickerValue)
           : null;
       } else if (field === "genres") {
         processedNewValue = genres.length > 0 ? genres : null;
@@ -852,8 +830,9 @@ export default function CorrectionModal({
   };
 
   return (
+    <>
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 dark:bg-black/75 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center modal-scrim p-4"
       onClick={handleBackdropClick}
     >
       <div
@@ -910,7 +889,7 @@ export default function CorrectionModal({
               <button
                 type="button"
                 onClick={resetToPicker}
-                className="px-4 py-3 bg-[#107c10] hover:bg-[#0d6b0d] text-white rounded-lg transition-colors flex items-center justify-center gap-2"
+                className="px-4 py-3 bg-olive hover:bg-olive-hover text-white rounded-lg transition-colors flex items-center justify-center gap-2"
               >
                 <FaPlus />
                 Submit another field
@@ -947,7 +926,7 @@ export default function CorrectionModal({
                 value={fieldSearch}
                 onChange={(e) => setFieldSearch(e.target.value)}
                 placeholder="Search fields..."
-                className="w-full pl-10 pr-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-[#107c10] focus:outline-none"
+                className="w-full pl-10 pr-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-link focus:outline-none"
                 aria-label="Search fields"
               />
             </div>
@@ -968,7 +947,7 @@ export default function CorrectionModal({
                           key={f}
                           type="button"
                           onClick={() => selectField(f)}
-                          className="text-left px-3 py-2.5 rounded-lg border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] hover:border-[#107c10] hover:bg-[#107c10]/10 text-[rgb(var(--text-primary))] text-sm transition-colors"
+                          className="text-left px-3 py-2.5 rounded-lg border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] hover:border-link hover:bg-olive/10 text-[rgb(var(--text-primary))] text-sm transition-colors"
                         >
                           {getFieldDisplayName(f)}
                         </button>
@@ -1009,14 +988,12 @@ export default function CorrectionModal({
                 type="button"
                 onClick={() => {
                   if (isDirty) {
-                    const confirmed = window.confirm(
-                      "Discard edits and choose a different field?"
-                    );
-                    if (!confirmed) return;
+                    setPendingDiscard("reset");
+                    return;
                   }
                   resetToPicker();
                 }}
-                className="inline-flex items-center gap-2 text-sm text-[#107c10] hover:underline"
+                className="inline-flex items-center gap-2 text-sm text-link hover:underline"
               >
                 <FaArrowLeft size={12} />
                 Change field
@@ -1081,7 +1058,7 @@ export default function CorrectionModal({
                           handleAddItem("genres", currentGenre, setCurrentGenre);
                         }
                       }}
-                      className="flex-1 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 border border-[rgb(var(--border-color))] focus:border-[#107c10] focus:outline-none"
+                      className="flex-1 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 border border-[rgb(var(--border-color))] focus:border-link focus:outline-none"
                       placeholder="Add a genre"
                     />
                     <button
@@ -1089,7 +1066,7 @@ export default function CorrectionModal({
                       onClick={() =>
                         handleAddItem("genres", currentGenre, setCurrentGenre)
                       }
-                      className="bg-[#107c10] hover:bg-[#0d6b0d] text-white px-4 py-2 rounded-lg transition-colors"
+                      className="bg-olive hover:bg-olive-hover text-white px-4 py-2 rounded-lg transition-colors"
                     >
                       <FaPlus />
                     </button>
@@ -1134,7 +1111,7 @@ export default function CorrectionModal({
                           );
                         }
                       }}
-                      className="flex-1 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 border border-[rgb(var(--border-color))] focus:border-[#107c10] focus:outline-none"
+                      className="flex-1 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 border border-[rgb(var(--border-color))] focus:border-link focus:outline-none"
                       placeholder="Add a platform"
                     />
                     <button
@@ -1146,7 +1123,7 @@ export default function CorrectionModal({
                           setCurrentPlatform
                         )
                       }
-                      className="bg-[#107c10] hover:bg-[#0d6b0d] text-white px-4 py-2 rounded-lg transition-colors"
+                      className="bg-olive hover:bg-olive-hover text-white px-4 py-2 rounded-lg transition-colors"
                     >
                       <FaPlus />
                     </button>
@@ -1191,7 +1168,7 @@ export default function CorrectionModal({
                           );
                         }
                       }}
-                      className="flex-1 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 border border-[rgb(var(--border-color))] focus:border-[#107c10] focus:outline-none"
+                      className="flex-1 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 border border-[rgb(var(--border-color))] focus:border-link focus:outline-none"
                       placeholder="Add an instruction step"
                     />
                     <button
@@ -1203,7 +1180,7 @@ export default function CorrectionModal({
                           setCurrentInstruction
                         )
                       }
-                      className="bg-[#107c10] hover:bg-[#0d6b0d] text-white px-4 py-2 rounded-lg transition-colors"
+                      className="bg-olive hover:bg-olive-hover text-white px-4 py-2 rounded-lg transition-colors"
                     >
                       <FaPlus />
                     </button>
@@ -1245,7 +1222,7 @@ export default function CorrectionModal({
                       ? "Edit the value (or clear to remove)..."
                       : "Enter the corrected value..."
                   }
-                  className="w-full p-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-[#107c10] focus:outline-none"
+                  className="w-full p-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-link focus:outline-none"
                   rows={6}
                   required={["title", "status", "activationType"].includes(
                     field || ""
@@ -1255,7 +1232,7 @@ export default function CorrectionModal({
                 <select
                   value={newValue}
                   onChange={(e) => setNewValue(e.target.value)}
-                  className="select-chevron w-full px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-[#107c10] focus:outline-none"
+                  className="w-full px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-link focus:outline-none"
                   required
                 >
                   <option value="">Select activation type...</option>
@@ -1267,7 +1244,7 @@ export default function CorrectionModal({
                 <select
                   value={newValue}
                   onChange={(e) => setNewValue(e.target.value)}
-                  className="select-chevron w-full px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-[#107c10] focus:outline-none"
+                  className="w-full px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-link focus:outline-none"
                   required
                 >
                   <option value="">Select status...</option>
@@ -1289,7 +1266,7 @@ export default function CorrectionModal({
                         setNewValue("");
                       }
                     }}
-                    className="select-chevron w-full px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-[#107c10] focus:outline-none"
+                    className="w-full px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-link focus:outline-none"
                   >
                     <option value="">Select DRM type...</option>
                     <option value="Disc (SafeDisc/SecuROM/etc)">
@@ -1312,7 +1289,7 @@ export default function CorrectionModal({
                         setNewValue(e.target.value);
                       }}
                       placeholder="Enter custom DRM..."
-                      className="w-full px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-[#107c10] focus:outline-none"
+                      className="w-full px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-link focus:outline-none"
                     />
                   )}
                 </div>
@@ -1356,7 +1333,7 @@ export default function CorrectionModal({
                         setRelatedRemasteredPlatform("");
                       }
                     }}
-                    className="select-chevron w-full px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-[#107c10] focus:outline-none"
+                    className="w-full px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-link focus:outline-none"
                   >
                     <option value="">Select playability status...</option>
                     <option value="playable">Playable</option>
@@ -1381,7 +1358,7 @@ export default function CorrectionModal({
                           setRelatedCommunityAlternativeName(e.target.value)
                         }
                         placeholder="e.g., Project Name"
-                        className="w-full px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-[#107c10] focus:outline-none"
+                        className="w-full px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-link focus:outline-none"
                       />
                     </div>
                   )}
@@ -1399,7 +1376,7 @@ export default function CorrectionModal({
                             setRelatedRemasteredName(e.target.value)
                           }
                           placeholder="e.g., Remastered Name"
-                          className="w-full px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-[#107c10] focus:outline-none"
+                          className="w-full px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-link focus:outline-none"
                         />
                       </div>
                       <div>
@@ -1413,14 +1390,14 @@ export default function CorrectionModal({
                             setRelatedRemasteredPlatform(e.target.value)
                           }
                           placeholder="e.g., Platform Name"
-                          className="w-full px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-[#107c10] focus:outline-none"
+                          className="w-full px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-link focus:outline-none"
                         />
                       </div>
                     </div>
                   )}
 
                   {relatedFieldsToSubmit.length > 0 && (
-                    <div className="bg-[#107c10]/10 border border-[#107c10]/30 rounded-lg p-3">
+                    <div className="bg-olive/10 border border-link/30 rounded-lg p-3">
                       <p className="text-xs text-[rgb(var(--text-primary))] font-medium mb-1">
                         Also submitting:
                       </p>
@@ -1441,7 +1418,7 @@ export default function CorrectionModal({
                     onChange={(e) =>
                       setNewValue(e.target.checked ? "true" : "false")
                     }
-                    className="w-4 h-4 text-[#107c10] bg-[rgb(var(--bg-card-alt))] border-[rgb(var(--border-color))] rounded focus:ring-[#107c10] focus:ring-2"
+                    className="w-4 h-4 text-link bg-[rgb(var(--bg-card-alt))] border-[rgb(var(--border-color))] rounded focus:ring-link focus:ring-2"
                   />
                   <label
                     htmlFor="isUnplayable"
@@ -1477,7 +1454,7 @@ export default function CorrectionModal({
                           setRelatedCommunityAlternativeName(e.target.value)
                         }
                         placeholder="e.g., Shadowrun 1.5 Community Launcher"
-                        className="w-full px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-[#107c10] focus:outline-none mb-3"
+                        className="w-full px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-link focus:outline-none mb-3"
                       />
                     </div>
                   )}
@@ -1501,7 +1478,7 @@ export default function CorrectionModal({
                               ? "e.g., Remastered Name"
                               : "e.g., Platform Name"
                     }
-                    className="w-full px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-[#107c10] focus:outline-none"
+                    className="w-full px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-link focus:outline-none"
                   />
                   {newValue.trim() && (
                     <>
@@ -1523,7 +1500,7 @@ export default function CorrectionModal({
                   )}
                   {field === "communityAlternativeDownloadLink" &&
                     relatedFieldsToSubmit.length > 0 && (
-                      <div className="bg-[#107c10]/10 border border-[#107c10]/30 rounded-lg p-3">
+                      <div className="bg-olive/10 border border-link/30 rounded-lg p-3">
                         <p className="text-xs text-[rgb(var(--text-primary))] font-medium mb-1">
                           Also submitting:
                         </p>
@@ -1545,12 +1522,12 @@ export default function CorrectionModal({
                     onChange={(e) => {
                       setDatePickerValue(e.target.value);
                       if (e.target.value) {
-                        setNewValue(formatDate(e.target.value));
+                        setNewValue(formatReleaseDate(e.target.value));
                       } else {
                         setNewValue("");
                       }
                     }}
-                    className="w-full px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-[#107c10] focus:outline-none"
+                    className="w-full px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-link focus:outline-none"
                     min="1900-01-01"
                     max={new Date().toISOString().split("T")[0]}
                   />
@@ -1622,7 +1599,7 @@ export default function CorrectionModal({
                       }
                     }}
                     placeholder="Enter the corrected value..."
-                    className={`w-full px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border focus:border-[#107c10] focus:outline-none ${
+                    className={`w-full px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border focus:border-link focus:outline-none ${
                       urlError
                         ? "border-red-500"
                         : "border-[rgb(var(--border-color))]"
@@ -1688,7 +1665,7 @@ export default function CorrectionModal({
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
                 placeholder="Explain why this correction is needed..."
-                className="w-full p-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-[#107c10] focus:outline-none"
+                className="w-full p-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-link focus:outline-none"
                 rows={3}
                 required
               />
@@ -1707,8 +1684,9 @@ export default function CorrectionModal({
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-[#107c10] hover:bg-[#0d6b0d] text-white rounded-lg transition-colors flex items-center justify-center gap-2"
+                  className="px-4 py-2 bg-olive hover:bg-olive-hover text-white rounded-lg transition-colors flex items-center justify-center gap-2"
                   disabled={isSubmitting}
+                  aria-busy={isSubmitting}
                 >
                   <FaCheck />
                   {isSubmitting ? "Submitting..." : "Submit correction"}
@@ -1719,5 +1697,25 @@ export default function CorrectionModal({
         )}
       </div>
     </div>
+    <ConfirmDialog
+      isOpen={pendingDiscard !== null}
+      title={pendingDiscard === "reset" ? "Change field?" : "Discard correction?"}
+      message={
+        pendingDiscard === "reset"
+          ? "Your edits to this field will be discarded."
+          : "You have unsaved changes."
+      }
+      confirmText="Discard"
+      cancelText="Keep editing"
+      variant="warning"
+      onConfirm={() => {
+        const action = pendingDiscard;
+        setPendingDiscard(null);
+        if (action === "reset") resetToPicker();
+        else onClose();
+      }}
+      onCancel={() => setPendingDiscard(null)}
+    />
+    </>
   );
 }

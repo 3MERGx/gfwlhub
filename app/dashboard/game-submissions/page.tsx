@@ -57,9 +57,14 @@ import { useCSRF } from "@/hooks/useCSRF";
 import { useDebounce } from "@/hooks/useDebounce";
 import { usePusherChannel } from "@/hooks/usePusherChannel";
 import { PUSHER_EVENTS } from "@/lib/pusher-client";
-import { ListSkeleton } from "@/components/ui/loading-skeleton";
+import { useEntrance } from "@/hooks/useEntrance";
+import {
+  DashboardPageSkeleton,
+} from "@/components/dashboard/DashboardSkeletons";
 import { valuesAreEffectivelySame } from "@/lib/normalize-value";
 import { formatReviewDateTime } from "@/lib/format-review-date";
+import { useListMotion } from "@/hooks/useListMotion";
+import { collapseRow } from "@/lib/motion";
 
 function GameSubmissionsPage() {
   const { data: session, status } = useSession();
@@ -69,6 +74,7 @@ function GameSubmissionsPage() {
   const { csrfToken } = useCSRF();
   const [allSubmissions, setAllSubmissions] = useState<GameSubmission[]>([]);
   const [loading, setLoading] = useState(true);
+  const entrance = useEntrance(loading || status === "loading");
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>("pending");
   const [gameFilter, setGameFilter] = useState("");
@@ -82,6 +88,7 @@ function GameSubmissionsPage() {
     useState<GameSubmission | null>(null);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
+  const listRef = useListMotion(currentPage);
   const [showFilters, setShowFilters] = useState(false);
   const [scanningUrl, setScanningUrl] = useState<string | null>(null);
   const [scanResults, setScanResults] = useState<
@@ -217,8 +224,15 @@ function GameSubmissionsPage() {
       if (response.ok) {
         const approvedSubmission = action === "approved" ? selectedSubmission : null;
 
-        // Refetch first so list updates before closing modal
+        // In the pending queue the row leaves, so close first and let it collapse.
+        // Otherwise refetch first so the list updates before closing.
+        let row;
+        if (statusFilter === "pending") {
+          setShowReviewModal(false);
+          row = await collapseRow(selectedSubmission.id);
+        }
         await fetchSubmissions(true);
+        row?.restoreIfStillThere();
 
         setShowReviewModal(false);
         setReviewNotes("");
@@ -437,15 +451,11 @@ function GameSubmissionsPage() {
 
   if (loading || status === "loading") {
     return (
-      <div className="container mx-auto px-3 sm:px-4 py-4 sm:py-6 md:py-8">
-        <div className="max-w-7xl mx-auto">
-          <div className="mb-6">
-            <div className="h-8 w-64 bg-[rgb(var(--bg-card-alt))] rounded animate-pulse mb-2" />
-            <div className="h-4 w-96 bg-[rgb(var(--bg-card-alt))] rounded animate-pulse" />
-          </div>
-          <ListSkeleton items={5} />
-        </div>
-      </div>
+      <DashboardPageSkeleton
+        title="Game submissions"
+        subtitle="Review community-submitted game details. Publishing is admin-only after a submission is approved."
+        counts={["Total", "Pending", "Approved", "Rejected", "Superseded"]}
+      />
     );
   }
 
@@ -559,7 +569,7 @@ function GameSubmissionsPage() {
               onClearFilters={hasActiveFilters ? clearGameFilters : undefined}
             />
           ) : (
-            <div className="dashboard-inbox">
+            <div ref={listRef} className={`dashboard-inbox ${entrance}`}>
               {paginatedSubmissions.map((submission) => {
                 interface SubmissionWithCurrentGame extends GameSubmission {
                   currentGameData?: Record<string, unknown>;
@@ -585,7 +595,7 @@ function GameSubmissionsPage() {
                   }
                 }
                 return (
-                  <div key={submission.id} className="dashboard-inbox-row">
+                  <div key={submission.id} data-flip={submission.id} className="dashboard-inbox-row">
                     <div className="flex items-start gap-3">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2 mb-1">
@@ -607,16 +617,14 @@ function GameSubmissionsPage() {
                             </span>
                           )}
                         </div>
-                        <p className="text-xs text-[rgb(var(--text-muted))] flex flex-wrap items-center gap-1.5">
+                        <p className="text-xs text-[rgb(var(--text-muted))] flex flex-wrap items-center gap-x-3 gap-y-1">
                           <SubmitterHoverLink
                             userId={submission.submittedBy}
                             name={submission.submittedByName}
                           />
-                          <span>·</span>
                           <span>{formatDate(submission.submittedAt)}</span>
                           {submission.reviewedByName ? (
                             <>
-                              <span>·</span>
                               <span>
                                 Reviewed by {submission.reviewedByName}
                               </span>
@@ -647,7 +655,7 @@ function GameSubmissionsPage() {
                           !submission.currentGameData?.featureEnabled && (
                             <button
                               onClick={() => handlePublishGame(submission)}
-                              className="inline-flex min-h-[44px] items-center justify-center gap-2 border border-[rgb(var(--color-primary))] text-[rgb(var(--color-primary))] hover:bg-[rgba(var(--color-primary),0.1)] px-3 py-2 rounded-lg text-sm font-semibold touch-manipulation"
+                              className="inline-flex min-h-[44px] items-center justify-center gap-2 border border-[rgb(var(--color-primary))] text-link hover:bg-[rgba(var(--color-primary),0.1)] px-3 py-2 rounded-lg text-sm font-semibold touch-manipulation"
                               title="This game has the minimum required fields and can be published"
                             >
                               <FaRocket />
@@ -754,12 +762,14 @@ function GameSubmissionsPage() {
                 <ReviewApproveButton
                   onClick={() => submitReview("approved")}
                   disabled={isReviewing}
+                  aria-busy={isReviewing}
                 >
                   {isReviewing ? "Approving…" : "Approve"}
                 </ReviewApproveButton>
                 <ReviewRejectButton
                   onClick={() => submitReview("rejected")}
                   disabled={isReviewing}
+                  aria-busy={isReviewing}
                 >
                   {isReviewing ? "Rejecting…" : "Reject"}
                 </ReviewRejectButton>
@@ -795,8 +805,20 @@ function GameSubmissionsPage() {
             }).length;
             const sameAsCurrentCount = allFields.length - changedCount;
 
+            const supersededFields = (
+              selectedSubmission.supersededFields ?? []
+            ).filter((field) => !(field in selectedSubmission.proposedData));
+
             return (
               <div className="space-y-4">
+                {supersededFields.length > 0 ? (
+                  <p className="text-sm text-[rgb(var(--text-secondary))] bg-[rgb(var(--bg-card-alt))] rounded-lg p-3">
+                    Already updated by another approved submission, so removed
+                    from this one:{" "}
+                    {supersededFields.map(getFieldDisplayName).join(", ")}.
+                  </p>
+                ) : null}
+
                 {allFields.length === 0 ? null : sameAsCurrentCount ===
                   allFields.length ? (
                   <p className="text-sm text-[rgb(var(--text-secondary))] bg-[rgb(var(--bg-card-alt))] rounded-lg p-3">
@@ -807,7 +829,7 @@ function GameSubmissionsPage() {
                   <p className="text-xs text-[rgb(var(--text-muted))]">
                     {changedCount} changed
                     {sameAsCurrentCount > 0
-                      ? ` · ${sameAsCurrentCount} unchanged`
+                      ? `, ${sameAsCurrentCount} unchanged`
                       : ""}
                   </p>
                 )}

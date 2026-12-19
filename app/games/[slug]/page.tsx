@@ -1,23 +1,14 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import {
-  FaArrowLeft,
-  FaDiscord,
-  FaReddit,
-  FaBookOpen,
-  FaDatabase,
-} from "react-icons/fa";
+import { FaDiscord, FaReddit, FaBookOpen, FaDatabase } from "react-icons/fa";
 import { GamePageParams } from "@/types/routes";
 import { Metadata } from "next";
 import { getAllGames, getGameBySlug } from "@/lib/games-service";
-import { games as staticGames } from "@/data/games";
+import { games as staticGames, type Game } from "@/data/games";
 import MakeCorrectionButton from "./MakeCorrectionButton";
-import DisabledGameBanner from "./DisabledGameBanner";
-import { redirect } from "next/navigation";
 import { safeLog } from "@/lib/security";
-import UnplayableGameBanner from "@/components/UnplayableGameBanner";
 import GameDownloadsPanel from "@/components/GameDownloadsPanel";
-import RemasteredVersionCard from "@/components/RemasteredVersionCard";
+import BackToGames from "@/components/BackToGames";
 import {
   ActivationBadge,
   PlayabilityBadge,
@@ -25,24 +16,23 @@ import {
 } from "@/components/GameBadges";
 import TextWithLinks from "@/components/TextWithLinks";
 import GameImage from "@/components/GameImage";
+import HelpLink from "./HelpLink";
 import AboutThisGame from "@/components/AboutThisGame";
+import { getGameVerdict } from "@/lib/game-verdict";
+import { getOpenLiveEntry } from "@/lib/openlive";
+import OpenLiveBoard from "@/components/openlive/OpenLiveBoard";
 import GamePageRealtime from "./GamePageRealtime";
+import NeedsDetails from "./NeedsDetails";
+import { HowToActivate, VerdictBox } from "./GameOverview";
 
 /** ISR fallback when no on-demand revalidation runs (see `revalidateGameDerivedPaths`). */
 export const revalidate = 3600;
 
-// Get feature flags from .env.local or check if it's enabled in the game data
-const getFeatureFlag = async (slug: string): Promise<boolean> => {
-  // Check if the game has featureEnabled set to true in the data
-  const gameData = await getGameBySlug(slug);
-  if (gameData?.featureEnabled) return true;
-
-  // Otherwise check environment variables
-  return (
-    process.env[`FEATURE_GAME_${slug.replace(/-/g, "_").toUpperCase()}`] ===
-    "true"
-  );
-};
+/** A game has a full page when it's enabled in the data or by env flag. */
+const isPageEnabled = (game: Game): boolean =>
+  !!game.featureEnabled ||
+  process.env[`FEATURE_GAME_${game.slug.replace(/-/g, "_").toUpperCase()}`] ===
+    "true";
 
 export async function generateStaticParams() {
   try {
@@ -122,6 +112,7 @@ export async function generateMetadata({
     // Root layout template appends "| GFWL Hub" — do not include it here
     title: game.title,
     description: descriptionWithBadge,
+    ...(!isPageEnabled(game) && { robots: { index: false } }),
     openGraph: {
       title: `${game.title} | GFWL Hub`,
       description: descriptionWithBadge,
@@ -152,28 +143,61 @@ export async function generateMetadata({
   return metadata;
 }
 
-const BYPASS_PHRASE = "5x5 activation bypass";
+const DISCLAIMER_TITLE = "Important Notice Regarding Downloads";
+const DISCLAIMER_CONTENT = `You are downloading files from third-party, external sources. While GFWL Hub may scan links using tools such as VirusTotal, we do not host, control, or guarantee the safety of any files linked through our platform. GFWL Hub makes no warranties—express or implied—regarding the safety, reliability, or performance of these files.
 
-function ActivationNotes({ text }: { text: string }) {
-  const index = text.toLowerCase().indexOf(BYPASS_PHRASE);
-  if (index === -1) {
-    return <TextWithLinks text={text} />;
-  }
+By proceeding, you acknowledge and accept that all downloads are done at your own risk. GFWL Hub is not responsible for any harm to your device, data loss, or other consequences resulting from the use of downloaded files. We strongly advise keeping your antivirus software up-to-date and exercising caution.`;
 
-  const before = text.slice(0, index);
-  const matched = text.slice(index, index + BYPASS_PHRASE.length);
-  const after = text.slice(index + BYPASS_PHRASE.length);
+const SECTION_HEADING = "text-xl font-bold text-[rgb(var(--text-primary))]";
+const REFERENCE_LINK =
+  "inline-flex items-center gap-1.5 rounded-md border border-[rgb(var(--border-color))] px-2.5 py-1.5 text-xs font-medium text-[rgb(var(--text-primary))] hover:border-link hover:text-link transition-colors";
+const HELP_LINK =
+  "inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium text-white transition-colors";
 
+function TextSection({
+  id,
+  title,
+  game,
+  field,
+  items,
+  ordered = false,
+}: {
+  id: string;
+  title: string;
+  game: Game;
+  field: "instructions" | "knownIssues" | "communityTips";
+  items: string[];
+  ordered?: boolean;
+}) {
   return (
-    <>
-      {before ? <TextWithLinks text={before} /> : null}
-      <Link
-        href="/download"
-        className="text-[#107c10] font-medium hover:underline"
-      >
-        {matched}
-      </Link>{after ? <TextWithLinks text={after} /> : null}
-    </>
+    <section id={id} className="scroll-mt-24">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <h2 className={SECTION_HEADING}>{title}</h2>
+        <MakeCorrectionButton game={game} variant="link" initialField={field} />
+      </div>
+      {ordered ? (
+        <ol className="space-y-4 rounded-lg bg-[rgb(var(--bg-card))] p-4 text-[rgb(var(--text-secondary))]">
+          {items.map((item, index) => (
+            <li key={index} className="flex items-start gap-3">
+              <span className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-olive text-sm font-bold text-white">
+                {index + 1}
+              </span>
+              <div className="min-w-0 break-words pt-0.5">
+                <TextWithLinks text={item} />
+              </div>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <ul className="list-disc space-y-3 break-words rounded-lg bg-[rgb(var(--bg-card))] p-4 pl-9 text-[rgb(var(--text-secondary))]">
+          {items.map((item, index) => (
+            <li key={index}>
+              <TextWithLinks text={item} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -182,374 +206,249 @@ export default async function GamePage({
 }: {
   params: Promise<GamePageParams>;
 }) {
-  const params = await paramsPromise;
-  const slug = params.slug;
+  const { slug } = await paramsPromise;
   const game = await getGameBySlug(slug);
 
   if (!game) {
     notFound();
   }
 
-  const isFeatureEnabled = await getFeatureFlag(slug);
+  // Only games the OpenLIVE developer has listed have an entry
+  const openLive = await getOpenLiveEntry(game.slug);
 
-  const disclaimerModalTitle = "Important Notice Regarding Downloads";
-  const disclaimerModalContent = `You are downloading files from third-party, external sources. While GFWL Hub may scan links using tools such as VirusTotal, we do not host, control, or guarantee the safety of any files linked through our platform. GFWL Hub makes no warranties—express or implied—regarding the safety, reliability, or performance of these files.
-
-By proceeding, you acknowledge and accept that all downloads are done at your own risk. GFWL Hub is not responsible for any harm to your device, data loss, or other consequences resulting from the use of downloaded files. We strongly advise keeping your antivirus software up-to-date and exercising caution.`;
-
-  // Redirect disabled games back to supported games (they should use the modal on the list page)
-  if (!isFeatureEnabled) {
-    redirect("/supported-games");
+  if (!isPageEnabled(game)) {
+    return (
+      <div className="container mx-auto px-4 py-6 md:py-8">
+        <GamePageRealtime slug={slug} />
+        <NeedsDetails game={game}>
+          {openLive && <OpenLiveBoard entry={openLive} />}
+        </NeedsDetails>
+      </div>
+    );
   }
 
-  const hasDownloadSection =
-    isFeatureEnabled &&
-    !!(
-      game.downloadLink ||
-      game.purchaseLink ||
-      game.communityAlternativeDownloadLink ||
-      game.communityAlternativeUrl ||
-      game.communityAlternativeName
-    );
-  const hasInstructions = !!(game.instructions && game.instructions.length > 0);
-  const hasKnownIssues = !!(game.knownIssues && game.knownIssues.length > 0);
-  const hasCommunityTips = !!(
-    game.communityTips && game.communityTips.length > 0
-  );
-  const hasAlternative = !!(
-    game.communityAlternativeName ||
-    game.communityAlternativeUrl ||
+  const hasDownloadSection = !!(
+    game.downloadLink ||
+    game.purchaseLink ||
     game.communityAlternativeDownloadLink ||
-    game.remasteredName
+    game.communityAlternativeUrl ||
+    game.communityAlternativeName
   );
-  const hasReferenceLinks = !!(game.wikiLink || game.steamDBLink);
-  const hasAboutThisGame = !!(
-    game.releaseDate ||
-    game.developer ||
-    game.publisher ||
-    (game.genres && game.genres.length > 0) ||
-    (game.platforms && game.platforms.length > 0) ||
-    game.additionalDRM
-  );
+
+  const sections = [
+    {
+      id: "instructions",
+      field: "instructions" as const,
+      title: "Installation Instructions",
+      nav: "Instructions",
+      empty: "No install steps yet",
+      add: "Add steps",
+      items: game.instructions ?? [],
+      ordered: true,
+    },
+    {
+      id: "known-issues",
+      field: "knownIssues" as const,
+      title: "Known Issues",
+      nav: "Known issues",
+      empty: "No known issues listed yet",
+      add: "Report one",
+      items: game.knownIssues ?? [],
+      ordered: false,
+    },
+    {
+      id: "community-tips",
+      field: "communityTips" as const,
+      title: "Community Tips",
+      nav: "Tips",
+      empty: "No community tips yet",
+      add: "Share a tip",
+      items: game.communityTips ?? [],
+      ordered: false,
+    },
+  ];
+  const written = sections.filter((section) => section.items.length > 0);
+  const missing = sections.filter((section) => section.items.length === 0);
 
   return (
-    <div className="container mx-auto px-4 py-8">
+    <div className="container mx-auto px-4 py-6 md:py-8">
       <GamePageRealtime slug={slug} />
-      <div className="max-w-4xl mx-auto">
-        <div className="bg-[rgb(var(--bg-card))] p-6 md:p-8 rounded-lg shadow-xl">
-          <div className="mb-4">
-            <Link
-              href="/supported-games"
-              className="inline-flex items-center text-[rgb(var(--text-secondary))] hover:text-[rgb(var(--text-primary))] transition-colors"
-            >
-              <FaArrowLeft className="mr-2" />
-              Back to Supported Games
-            </Link>
-          </div>
+      <div className="mx-auto max-w-5xl">
+        <BackToGames />
 
-          <div className="flex flex-col md:flex-row md:items-start gap-6 mb-6">
-            <div className="md:w-1/3 flex-shrink-0">
-              <div className="relative aspect-[3/4] w-full overflow-hidden rounded-lg bg-[rgb(var(--bg-card-alt))] shadow-lg">
-                <GameImage
-                  src={game.imageUrl}
-                  alt={`${game.title} cover art`}
-                  fill
-                  className="object-contain"
-                  priority
-                />
-              </div>
+        {/* Phones: cover beside the title, release details last.
+            Desktop: cover and release details form the left column. */}
+        <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-4 gap-y-6 md:grid-cols-[15rem_minmax(0,1fr)] md:grid-rows-[auto_1fr] md:gap-x-8">
+          <div className="contents md:col-start-1 md:row-span-2 md:row-start-1 md:flex md:flex-col md:gap-5">
+            <div className="relative col-start-1 row-start-1 aspect-[3/4] w-full self-start overflow-hidden rounded-lg bg-[rgb(var(--bg-card-alt))] shadow-lg">
+              <GameImage
+                src={game.imageUrl}
+                alt={`${game.title} cover art`}
+                fill
+                className="object-contain"
+                priority
+              />
             </div>
-            <div className="flex-1">
-              <h1 className="text-3xl md:text-4xl font-bold text-[rgb(var(--text-primary))] mb-2">
-                {game.title}
-              </h1>
 
-              <div className="flex items-center gap-2 mb-3 flex-wrap">
-                <ActivationBadge type={game.activationType} />
-                <StatusBadge status={game.status} />
-                {game.playabilityStatus &&
-                  game.playabilityStatus !== "playable" && (
-                    <PlayabilityBadge status={game.playabilityStatus} />
-                  )}
-              </div>
-
-              {game.activationNotes && (
-                <p className="text-sm text-[rgb(var(--text-secondary))] mb-4 leading-relaxed">
-                  <ActivationNotes text={game.activationNotes} />
-                </p>
-              )}
-
-              <nav
-                className="mb-4 flex flex-wrap gap-x-4 gap-y-1 text-sm"
-                aria-label="On this page"
-              >
-                {hasInstructions && (
-                  <a
-                    href="#instructions"
-                    className="text-[#107c10] hover:underline"
-                  >
-                    Instructions
-                  </a>
-                )}
-                {hasKnownIssues && (
-                  <a
-                    href="#known-issues"
-                    className="text-[#107c10] hover:underline"
-                  >
-                    Known issues
-                  </a>
-                )}
-                {hasCommunityTips && (
-                  <a
-                    href="#community-tips"
-                    className="text-[#107c10] hover:underline"
-                  >
-                    Tips
-                  </a>
-                )}
-                <a href="#get-help" className="text-[#107c10] hover:underline">
-                  Help
-                </a>
-              </nav>
-
-              {hasReferenceLinks && (
-                <div className="mb-4 flex flex-wrap gap-2">
+            <aside className="col-span-2 row-start-3 space-y-4 border-t border-[rgb(var(--border-color))] pt-5 md:border-t-0 md:pt-0">
+              <AboutThisGame
+                releaseDate={game.releaseDate}
+                developer={game.developer}
+                publisher={game.publisher}
+                genres={game.genres}
+                platforms={game.platforms}
+                additionalDRM={game.additionalDRM}
+              />
+              {(game.wikiLink || game.steamDBLink) && (
+                <div className="flex flex-wrap gap-2">
                   {game.wikiLink && (
-                    <Link
-                      href={game.wikiLink}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-md border border-[rgb(var(--border-color))] px-2.5 py-1.5 text-xs font-medium text-[rgb(var(--text-primary))] hover:text-yellow-600 dark:hover:text-yellow-400 transition-colors"
-                    >
+                    <Link href={game.wikiLink} target="_blank" rel="noopener noreferrer" className={REFERENCE_LINK}>
                       <FaBookOpen size={14} aria-hidden />
                       Wiki
                     </Link>
                   )}
                   {game.steamDBLink && (
-                    <Link
-                      href={game.steamDBLink}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-md border border-[rgb(var(--border-color))] px-2.5 py-1.5 text-xs font-medium text-[rgb(var(--text-primary))] hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
-                    >
+                    <Link href={game.steamDBLink} target="_blank" rel="noopener noreferrer" className={REFERENCE_LINK}>
                       <FaDatabase size={14} aria-hidden />
                       SteamDB
                     </Link>
                   )}
                 </div>
               )}
-
-              <p className="text-[rgb(var(--text-secondary))] mb-4 text-sm leading-relaxed">
-                {game.description}
-              </p>
-
-              {game.isUnplayable && (
-                <UnplayableGameBanner hasAlternative={hasAlternative} />
-              )}
-              {game.remasteredName && (
-                <RemasteredVersionCard
-                  remasteredName={game.remasteredName}
-                  remasteredPlatform={game.remasteredPlatform}
-                />
-              )}
-
-              {hasDownloadSection && (
-                <GameDownloadsPanel
-                  game={game}
-                  disclaimerTitle={disclaimerModalTitle}
-                  disclaimerContent={disclaimerModalContent}
-                />
-              )}
-
-              {hasAboutThisGame && (
-                <div>
-                  {isFeatureEnabled && (
-                    <div className="flex justify-end mb-1">
-                      <MakeCorrectionButton
-                        game={game}
-                        variant="link"
-                        label="Suggest a change"
-                      />
-                    </div>
-                  )}
-                  <AboutThisGame
-                    releaseDate={game.releaseDate}
-                    developer={game.developer}
-                    publisher={game.publisher}
-                    genres={game.genres}
-                    platforms={game.platforms}
-                    additionalDRM={game.additionalDRM}
-                  />
-                </div>
-              )}
-            </div>
+              <MakeCorrectionButton game={game} variant="link" label="Suggest a change" />
+            </aside>
           </div>
 
-          {!isFeatureEnabled && <DisabledGameBanner game={game} />}
-
-          {hasInstructions && (
-            <section id="instructions" className="scroll-mt-24">
-              <div className="flex items-center justify-between gap-3 mb-3 mt-4 flex-wrap">
-                <h2 className="text-xl font-bold text-[rgb(var(--text-primary))]">
-                  Installation Instructions
-                </h2>
-                {isFeatureEnabled && (
-                  <MakeCorrectionButton
-                    game={game}
-                    variant="link"
-                    initialField="instructions"
-                  />
+          <header className="col-start-2 row-start-1 min-w-0 self-start">
+            <h1 className="mb-2 text-2xl font-bold text-[rgb(var(--text-primary))] md:text-4xl">
+              {game.title}
+            </h1>
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <ActivationBadge type={game.activationType} />
+              <StatusBadge status={game.status} />
+              {game.playabilityStatus &&
+                game.playabilityStatus !== "playable" && (
+                  <PlayabilityBadge status={game.playabilityStatus} />
                 )}
-              </div>
-              <div className="bg-[rgb(var(--bg-card-alt))] p-4 rounded-lg">
-                <ol className="space-y-4 text-[rgb(var(--text-secondary))]">
-                  {game.instructions?.map(
-                    (instruction: string, index: number) => (
-                      <li key={index} className="flex items-start gap-3">
-                        <span className="flex-shrink-0 w-6 h-6 bg-[#107c10] text-white rounded-full flex items-center justify-center text-sm font-bold">
-                          {index + 1}
-                        </span>
-                        <div className="pt-0.5">
-                          <TextWithLinks text={instruction} />
-                        </div>
-                      </li>
-                    )
-                  )}
-                </ol>
-              </div>
-            </section>
-          )}
-
-          {hasKnownIssues && (
-            <section id="known-issues" className="scroll-mt-24">
-              <div className="flex items-center justify-between gap-3 mb-3 mt-4 flex-wrap">
-                <h2 className="text-xl font-bold text-[rgb(var(--text-primary))]">
-                  Known Issues
-                </h2>
-                {isFeatureEnabled && (
-                  <MakeCorrectionButton
-                    game={game}
-                    variant="link"
-                    initialField="knownIssues"
-                  />
-                )}
-              </div>
-              <div className="bg-[rgb(var(--bg-card-alt))] p-4 rounded-lg">
-                <ul className="list-disc list-inside space-y-3 text-[rgb(var(--text-secondary))]">
-                  {game.knownIssues?.map((issue: string, index: number) => (
-                    <li key={index}>
-                      <TextWithLinks text={issue} />
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </section>
-          )}
-
-          {hasCommunityTips && (
-            <section id="community-tips" className="scroll-mt-24">
-              <div className="flex items-center justify-between gap-3 mb-3 mt-4 flex-wrap">
-                <h2 className="text-xl font-bold text-[rgb(var(--text-primary))]">
-                  Community Tips
-                </h2>
-                {isFeatureEnabled && (
-                  <MakeCorrectionButton
-                    game={game}
-                    variant="link"
-                    initialField="communityTips"
-                  />
-                )}
-              </div>
-              <div className="bg-[rgb(var(--bg-card-alt))] p-4 rounded-lg">
-                <ul className="list-disc list-inside space-y-3 text-[rgb(var(--text-secondary))]">
-                  {game.communityTips?.map((tip: string, index: number) => (
-                    <li key={index}>
-                      <TextWithLinks text={tip} />
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </section>
-          )}
-
-          {game.gogDreamlistLink && (
-            <div className="mt-8 pt-6 border-t border-[rgb(var(--border-color))]">
-              <h2 className="text-xl font-bold mb-3 text-[rgb(var(--text-primary))]">
-                <span className="text-[rgb(var(--text-primary))]">GOG</span>{" "}
-                <span className="text-purple-500">Dreamlist</span>
-              </h2>
-              <p className="text-[rgb(var(--text-secondary))] mb-4 text-sm leading-relaxed">
-                Help bring this game to GOG! If you&apos;d like to see{" "}
-                {game.title} available on GOG.com, please consider voting for it
-                on their community wishlist.
-              </p>
-              <Link
-                href={game.gogDreamlistLink}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="bg-pink-500 hover:bg-pink-600 text-white font-semibold py-2 px-4 rounded-lg inline-flex items-center transition-colors shadow-md focus:outline-none focus:ring-2 focus:ring-pink-400 focus:ring-opacity-75"
-              >
-                Vote for {game.title} on GOG.com
-              </Link>
             </div>
-          )}
+            <nav className="flex flex-wrap gap-x-4 gap-y-1 text-sm" aria-label="On this page">
+              {written.map((section) => (
+                <a key={section.id} href={`#${section.id}`} className="text-link hover:underline">
+                  {section.nav}
+                </a>
+              ))}
+              {openLive && (
+                <a href="#openlive" className="text-link hover:underline">
+                  OpenLIVE
+                </a>
+              )}
+              <HelpLink />
+            </nav>
+          </header>
 
-          {isFeatureEnabled && (
-            <div className="mt-8 pt-6 border-t border-[rgb(var(--border-color))]">
-              <h2 className="text-xl font-bold mb-3 text-[rgb(var(--text-primary))]">
-                Found an issue?
-              </h2>
-              <p className="text-[rgb(var(--text-primary))] mb-4 text-sm leading-relaxed">
-                Suggest a correction for one field at a time. Nothing goes live
-                until a reviewer approves it.
-              </p>
-              <MakeCorrectionButton game={game} />
-            </div>
-          )}
+          <div className="col-span-2 row-start-2 min-w-0 space-y-6 md:col-span-1 md:col-start-2">
+            <VerdictBox verdict={getGameVerdict(game)} />
 
-          <div
-            id="get-help"
-            className="mt-8 pt-6 border-t border-[rgb(var(--border-color))] scroll-mt-24"
-          >
-            <h2 className="text-xl font-bold mb-3 text-[rgb(var(--text-primary))]">
-              Get Help
-            </h2>
-            <p className="text-[rgb(var(--text-secondary))] mb-4 text-sm leading-relaxed">
-              Have a question, ran into an error, or need troubleshooting for{" "}
-              {game.title}? Ask in these communities:
+            {hasDownloadSection && (
+              <GameDownloadsPanel
+                game={game}
+                disclaimerTitle={DISCLAIMER_TITLE}
+                disclaimerContent={DISCLAIMER_CONTENT}
+              />
+            )}
+
+            <HowToActivate game={game} />
+
+            <p className="text-sm leading-relaxed text-[rgb(var(--text-secondary))]">
+              {game.description}
             </p>
-            <div className="flex flex-wrap gap-3">
-              {game.discordLink && (
-                <Link
-                  href={game.discordLink}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 bg-[#5865F2] hover:bg-[#4752C4] hover:underline text-white px-4 py-2 rounded-md text-sm font-medium transition-colors"
-                >
-                  <FaDiscord size={18} />
-                  {game.title} Discord
-                </Link>
-              )}
-              {game.redditLink && (
-                <Link
-                  href={game.redditLink}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 bg-[#FF4500] hover:bg-[#E03D00] hover:underline text-white px-4 py-2 rounded-md text-sm font-medium transition-colors"
-                >
-                  <FaReddit size={18} />
-                  {game.title} Reddit
-                </Link>
-              )}
-              <Link
-                href="https://discord.gg/PR75T8xMWS"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 bg-[#5865F2] hover:bg-[#4752C4] hover:underline text-white px-4 py-2 rounded-md text-sm font-medium transition-colors"
+
+            {openLive && <OpenLiveBoard entry={openLive} />}
+
+            {written.map((section) => (
+              <TextSection
+                key={section.id}
+                id={section.id}
+                title={section.title}
+                game={game}
+                field={section.field}
+                items={section.items}
+                ordered={section.ordered}
+              />
+            ))}
+
+            {missing.length > 0 && (
+              <ul
+                className="divide-y divide-[rgb(var(--border-color))] border-y border-[rgb(var(--border-color))]"
+                aria-label="Not written yet"
               >
-                <FaDiscord size={18} />
-                GFWL Hub Discord
-              </Link>
+                {missing.map((section) => (
+                  <li key={section.id} className="flex items-center justify-between gap-3 py-3">
+                    <span className="text-sm text-[rgb(var(--text-muted))]">
+                      {section.empty}
+                    </span>
+                    <MakeCorrectionButton
+                      game={game}
+                      variant="link"
+                      initialField={section.field}
+                      label={section.add}
+                      signInLabel="Sign in to add"
+                    />
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {game.gogDreamlistLink && (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-semibold text-[rgb(var(--text-primary))]">
+                    GOG <span className="text-purple-500">Dreamlist</span>
+                  </h2>
+                  <p className="text-sm text-[rgb(var(--text-secondary))]">
+                    Want {game.title} on GOG.com? Vote for it on their wishlist.
+                  </p>
+                </div>
+                <Link
+                  href={game.gogDreamlistLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center rounded-md border border-purple-500/60 px-3 py-2 text-sm font-medium text-[rgb(var(--text-primary))] transition-colors hover:bg-purple-500/10"
+                >
+                  Vote on GOG
+                </Link>
+              </div>
+            )}
+
+            <div
+              id="get-help"
+              className="scroll-mt-24 border-t border-[rgb(var(--border-color))] pt-5"
+            >
+              <h2 className="mb-1 font-semibold text-[rgb(var(--text-primary))]">
+                Found a problem, or need help?
+              </h2>
+              <p className="mb-3 text-sm text-[rgb(var(--text-secondary))]">
+                Corrections go live once a reviewer approves them.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <MakeCorrectionButton game={game} />
+                {game.discordLink && (
+                  <Link href={game.discordLink} target="_blank" rel="noopener noreferrer" className={`${HELP_LINK} bg-[#5865F2] hover:bg-[#4752C4]`}>
+                    <FaDiscord size={16} aria-hidden />
+                    Game Discord
+                  </Link>
+                )}
+                {game.redditLink && (
+                  <Link href={game.redditLink} target="_blank" rel="noopener noreferrer" className={`${HELP_LINK} bg-[#FF4500] hover:bg-[#E03D00]`}>
+                    <FaReddit size={16} aria-hidden />
+                    Game Reddit
+                  </Link>
+                )}
+                <Link href="https://discord.gg/PR75T8xMWS" target="_blank" rel="noopener noreferrer" className={`${HELP_LINK} bg-[#5865F2] hover:bg-[#4752C4]`}>
+                  <FaDiscord size={16} aria-hidden />
+                  GFWL Hub Discord
+                </Link>
+              </div>
             </div>
           </div>
         </div>

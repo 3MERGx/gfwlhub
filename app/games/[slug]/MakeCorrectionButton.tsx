@@ -15,6 +15,8 @@ interface MakeCorrectionButtonProps {
   /** Compact text link for section headers */
   variant?: "button" | "link";
   label?: string;
+  /** Show this text as a sign-in link to signed-out visitors (link variant only) */
+  signInLabel?: string;
 }
 
 export default function MakeCorrectionButton({
@@ -22,6 +24,7 @@ export default function MakeCorrectionButton({
   initialField,
   variant = "button",
   label,
+  signInLabel,
 }: MakeCorrectionButtonProps) {
   const { data: session, status } = useSession();
   const [showModal, setShowModal] = useState(false);
@@ -133,24 +136,25 @@ export default function MakeCorrectionButton({
       router.push(`/auth/signin?callbackUrl=${callbackUrl}`);
     };
 
+    // Signed-out visitors get one prompt at the bottom of the page, unless a
+    // caller asks for its own link (the "not written yet" rows).
     if (variant === "link") {
+      if (!signInLabel) return null;
       return (
-        <>
-          <button
-            type="button"
-            onClick={handleSignInClick}
-            className="text-xs text-[#107c10] hover:underline"
-          >
-            Sign in to suggest a change
-          </button>
-        </>
+        <button
+          type="button"
+          onClick={handleSignInClick}
+          className="text-xs text-link hover:underline"
+        >
+          {signInLabel}
+        </button>
       );
     }
 
     return (
       <button
         onClick={handleSignInClick}
-        className="inline-flex items-center gap-2 bg-[#107c10] hover:bg-[#0d6b0d] text-white font-semibold py-2 px-4 rounded-lg transition-colors shadow-md focus:outline-none focus:ring-2 focus:ring-[#107c10] focus:ring-opacity-75"
+        className="inline-flex items-center gap-2 bg-olive hover:bg-olive-hover text-white font-semibold py-2 px-4 rounded-lg transition-colors shadow-md focus:outline-none focus:ring-2 focus:ring-link focus:ring-opacity-75"
       >
         <FaSignInAlt />
         Sign in to suggest a correction
@@ -164,7 +168,7 @@ export default function MakeCorrectionButton({
         <button
           type="button"
           onClick={handleButtonClick}
-          className="text-xs text-[#107c10] hover:underline"
+          className="text-xs text-link hover:underline"
         >
           {label || "Suggest a change"}
         </button>
@@ -177,7 +181,7 @@ export default function MakeCorrectionButton({
     <>
       <button
         onClick={handleButtonClick}
-        className="inline-flex items-center gap-2 bg-[#107c10] hover:bg-[#0d6b0d] text-white font-semibold py-2 px-4 rounded-lg transition-colors shadow-md focus:outline-none focus:ring-2 focus:ring-[#107c10] focus:ring-opacity-75"
+        className="inline-flex items-center gap-2 bg-olive hover:bg-olive-hover text-white font-semibold py-2 px-4 rounded-lg transition-colors shadow-md focus:outline-none focus:ring-2 focus:ring-link focus:ring-opacity-75"
       >
         <FaEdit />
         {buttonLabel}

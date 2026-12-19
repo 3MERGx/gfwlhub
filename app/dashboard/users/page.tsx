@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useMemo, useEffect, useCallback } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import {
@@ -11,6 +11,7 @@ import {
   FaEllipsisV,
   FaUserShield,
   FaUserCheck,
+  FaBroadcastTower,
   FaUser,
   FaUsers,
   FaClock,
@@ -19,13 +20,16 @@ import {
   FaTimes,
   FaChevronLeft,
   FaChevronRight,
-  FaCalendarAlt,
   FaChartBar,
   FaTrashRestore,
   FaCopy,
 } from "react-icons/fa";
 import Link from "next/link";
 import DashboardLayout from "@/components/DashboardLayout";
+import { useEntrance } from "@/hooks/useEntrance";
+import {
+  DashboardCardsSkeleton,
+} from "@/components/dashboard/DashboardSkeletons";
 import DashboardPageHeader from "@/components/dashboard/DashboardPageHeader";
 import DashboardToolbar, {
   FilterChip,
@@ -46,13 +50,14 @@ import { useCSRF } from "@/hooks/useCSRF";
 import { useDebounce } from "@/hooks/useDebounce";
 import { usePusherChannel } from "@/hooks/usePusherChannel";
 import { PUSHER_EVENTS } from "@/lib/pusher-client";
+import CheckDraw from "@/components/motion/CheckDraw";
 
 interface User {
   id: string;
   name: string;
   email: string;
   avatar?: string;
-  role: "user" | "reviewer" | "admin";
+  role: "user" | "openlive" | "reviewer" | "admin";
   status: "active" | "suspended" | "restricted" | "blocked" | "deleted";
   provider: "github" | "discord" | "google";
   lastLoginAt: Date;
@@ -71,6 +76,14 @@ interface User {
 
 const ITEMS_PER_PAGE = 20;
 
+// Moving down this scale is a demotion, which needs a reason
+const ROLE_LEVEL: Record<User["role"], number> = {
+  user: 0,
+  openlive: 0.5,
+  reviewer: 1,
+  admin: 2,
+};
+
 export default function UsersPage() {
   const { data: session } = useSession();
   const router = useRouter();
@@ -78,7 +91,6 @@ export default function UsersPage() {
   const { showToast } = useToast();
   const { csrfToken } = useCSRF();
   const [users, setUsers] = useState<User[]>([]);
-  const [filteredUsers, setFilteredUsers] = useState<User[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -87,7 +99,9 @@ export default function UsersPage() {
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc");
   const [showFilters, setShowFilters] = useState(false);
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
-  const [pendingRole, setPendingRole] = useState<"user" | "reviewer" | "admin">(
+  const [pendingRole, setPendingRole] = useState<
+    "user" | "openlive" | "reviewer" | "admin"
+  >(
     "user"
   );
   const [revealedProviderIds, setRevealedProviderIds] = useState<Set<string>>(
@@ -99,7 +113,6 @@ export default function UsersPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [showDeletedUsers, setShowDeletedUsers] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [suspendDays, setSuspendDays] = useState<number>(7);
   const [showRestoreModal, setShowRestoreModal] = useState(false);
   const [userToRestore, setUserToRestore] = useState<User | null>(null);
@@ -113,6 +126,7 @@ export default function UsersPage() {
     variant: "danger" | "warning" | "info";
   } | null>(null);
   const [loading, setLoading] = useState(true);
+  const entrance = useEntrance(loading);
 
   // Helper to show confirmation dialog
   const showConfirmation = (
@@ -129,7 +143,6 @@ export default function UsersPage() {
   // Fetch users from API
   useEffect(() => {
     async function fetchUsers() {
-      setLoading(true);
       try {
         const response = await fetch(`/api/users?_t=${Date.now()}`, {
           cache: "no-store",
@@ -164,7 +177,7 @@ export default function UsersPage() {
   const debouncedSearchQuery = useDebounce(searchQuery, 400);
 
   // Filter and sort users
-  useEffect(() => {
+  const filteredUsers = useMemo(() => {
     let filtered = [...users];
 
     // Show/hide deleted users - handle this FIRST to avoid conflicts with other filters
@@ -242,10 +255,21 @@ export default function UsersPage() {
       return sortOrder === "asc" ? -comparison : comparison;
     });
 
-    setFilteredUsers(filtered);
-    setCurrentPage(1); // Reset to first page when filters change
+    return filtered;
   }, [
     users,
+    debouncedSearchQuery,
+    roleFilter,
+    statusFilter,
+    sortBy,
+    sortOrder,
+    showDeletedUsers,
+  ]);
+
+  // Back to page one when what's being shown changes, not when data refreshes
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [
     debouncedSearchQuery,
     roleFilter,
     statusFilter,
@@ -259,6 +283,11 @@ export default function UsersPage() {
   const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
   const endIndex = startIndex + ITEMS_PER_PAGE;
   const paginatedUsers = filteredUsers.slice(startIndex, endIndex);
+
+  // A refresh can leave fewer pages than the one being viewed
+  useEffect(() => {
+    if (totalPages > 0 && currentPage > totalPages) setCurrentPage(totalPages);
+  }, [currentPage, totalPages]);
 
   const handleSort = useCallback((column: string) => {
     if (sortBy === column) {
@@ -301,7 +330,7 @@ export default function UsersPage() {
     const diffMins = Math.floor(diffMs / 60000);
     const diffHours = Math.floor(diffMs / 3600000);
 
-    if (diffMins < 1) return "Online Now";
+    if (diffMins < 1) return "Just now";
     if (diffMins < 60) return `${diffMins} min${diffMins !== 1 ? "s" : ""} ago`;
     if (diffHours < 24)
       return `${diffHours} hour${diffHours !== 1 ? "s" : ""} ago`;
@@ -313,6 +342,12 @@ export default function UsersPage() {
       year: "numeric",
     });
   };
+
+  const formatShortDate = (date: Date): string =>
+    new Date(date).toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+    });
 
   const formatFullDateTime = (date: Date): string => {
     const d = new Date(date);
@@ -352,12 +387,17 @@ export default function UsersPage() {
     return isDeveloper();
   };
 
+  // Admin accounts are for developers only; the server enforces the same rule
+  const canModerate = (user: User) => user.role !== "admin" || isDeveloper();
+
   const getRoleIcon = (role: string): React.ReactElement => {
     switch (role) {
       case "admin":
         return <FaUserShield className="text-red-500" size={16} />;
       case "reviewer":
         return <FaUserCheck className="text-blue-500" size={16} />;
+      case "openlive":
+        return <FaBroadcastTower className="text-emerald-500" size={16} />;
       default:
         return <FaUser className="text-[rgb(var(--text-muted))]" size={16} />;
     }
@@ -431,8 +471,7 @@ export default function UsersPage() {
 
       setShowRestoreModal(false);
       setUserToRestore(null);
-      setSuccessMessage(successMsg);
-      setTimeout(() => setSuccessMessage(null), 4000);
+      showToast(successMsg, 4000);
     } catch (error) {
       safeLog.error("Error restoring user:", error);
       
@@ -453,13 +492,9 @@ export default function UsersPage() {
   const handleRoleChange = async (newRole: string) => {
     if (!selectedUser) return;
 
-    // Check if demoting (user < reviewer < admin)
-    const roleHierarchy = { user: 0, reviewer: 1, admin: 2 };
-    const currentRoleLevel =
-      roleHierarchy[selectedUser.role as keyof typeof roleHierarchy] ?? 0;
-    const newRoleLevel =
-      roleHierarchy[newRole as keyof typeof roleHierarchy] ?? 0;
-    const isDemoting = newRoleLevel < currentRoleLevel;
+    // Check if demoting (user < openlive < reviewer < admin)
+    const isDemoting =
+      ROLE_LEVEL[newRole as User["role"]] < ROLE_LEVEL[selectedUser.role];
 
     if (newRole === selectedUser.role) {
       showToast("Select a different role before saving.", 3000, "error");
@@ -475,6 +510,7 @@ export default function UsersPage() {
     // Show confirmation for role changes
     const roleNames: Record<string, string> = {
       user: "User",
+      openlive: "OpenLIVE developer",
       reviewer: "Reviewer",
       admin: "Admin",
     };
@@ -516,7 +552,6 @@ export default function UsersPage() {
       if (usersResponse.ok) {
         const data = await usersResponse.json();
         setUsers(data);
-        setFilteredUsers(data);
       }
 
       // Refresh UI
@@ -590,10 +625,9 @@ export default function UsersPage() {
         setSuspendDays(7);
         setSuspendReason("");
 
-        setSuccessMessage(
+        showToast(
           `${selectedUser.name} has been restored to active status.`
         );
-        setTimeout(() => setSuccessMessage(null), 3000);
         return;
       }
 
@@ -629,10 +663,9 @@ export default function UsersPage() {
         setSuspendDays(7);
         setSuspendReason("");
 
-        setSuccessMessage(
+        showToast(
           `${selectedUser.name} has been permanently restricted from submissions and their role has been set to User.`
         );
-        setTimeout(() => setSuccessMessage(null), 3000);
         return;
       }
 
@@ -689,17 +722,16 @@ export default function UsersPage() {
       setSuspendReason(""); // Reset to default
 
       if (days === null) {
-        setSuccessMessage(
+        showToast(
           `${selectedUser.name} has been permanently banned and their role has been set to User.`
         );
       } else {
-        setSuccessMessage(
+        showToast(
           `${selectedUser.name} has been suspended for ${days} day${
             days !== 1 ? "s" : ""
           }.`
         );
       }
-      setTimeout(() => setSuccessMessage(null), 3000);
     } catch (error) {
       safeLog.error("Error updating user status:", error);
       
@@ -833,6 +865,7 @@ export default function UsersPage() {
                     <SelectItem value="all">All Roles</SelectItem>
                     <SelectItem value="user">Users</SelectItem>
                     <SelectItem value="reviewer">Reviewers</SelectItem>
+                    <SelectItem value="openlive">OpenLIVE</SelectItem>
                     <SelectItem value="admin">Admins</SelectItem>
                   </SelectContent>
                 </Select>
@@ -848,6 +881,7 @@ export default function UsersPage() {
                     <SelectItem value="all">All Statuses</SelectItem>
                     <SelectItem value="active">Active</SelectItem>
                     <SelectItem value="suspended">Suspended</SelectItem>
+                    <SelectItem value="restricted">Restricted</SelectItem>
                     <SelectItem value="blocked">Blocked</SelectItem>
                   </SelectContent>
                 </Select>
@@ -919,8 +953,14 @@ export default function UsersPage() {
 
           {/* Results Count */}
           <div className="text-[rgb(var(--text-secondary))] text-xs sm:text-sm mb-3 sm:mb-4">
-            Showing {startIndex + 1}-{Math.min(endIndex, filteredUsers.length)}{" "}
-            of {filteredUsers.length} users
+            {loading ? (
+              <span className="text-[rgb(var(--text-muted))]">Loading users…</span>
+            ) : (
+              <>
+                Showing {filteredUsers.length ? startIndex + 1 : 0}-
+                {Math.min(endIndex, filteredUsers.length)} of {filteredUsers.length} users
+              </>
+            )}
           </div>
 
           {/* Users Table - Desktop (XL screens only) */}
@@ -981,12 +1021,23 @@ export default function UsersPage() {
             </div>
 
             {/* Table Rows */}
-            <div className="divide-y divide-gray-700/30">
+            <div className={`divide-y divide-[rgb(var(--border-color))] ${entrance}`}>
               {loading ? (
-                <div className="p-12 text-center text-[rgb(var(--text-secondary))]">
-                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-[#107c10] mx-auto mb-4"></div>
-                  <p>Loading users...</p>
-                </div>
+                Array.from({ length: 8 }, (_, row) => (
+                  <div key={row} aria-hidden className="grid grid-cols-12 gap-4 px-6 py-4">
+                    <div className="col-span-2 flex items-center gap-3">
+                      <span className="h-11 w-11 shrink-0 animate-pulse rounded-full bg-[rgb(var(--bg-card-alt))]" />
+                      <span className="h-4 w-full animate-pulse rounded bg-[rgb(var(--bg-card-alt))]" />
+                    </div>
+                    {["col-span-2", "col-span-1", "col-span-1", "col-span-1", "col-span-2", "col-span-1", "col-span-1", "col-span-1"].map(
+                      (span, i) => (
+                        <div key={i} className={`${span} flex items-center justify-center`}>
+                          <span className="h-4 w-3/4 animate-pulse rounded bg-[rgb(var(--bg-card-alt))]" />
+                        </div>
+                      )
+                    )}
+                  </div>
+                ))
               ) : paginatedUsers.length === 0 ? (
                 <div className="p-12 text-center text-[rgb(var(--text-secondary))]">
                   <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-[rgb(var(--bg-card-alt))] mb-4">
@@ -1022,7 +1073,7 @@ export default function UsersPage() {
                           }
                           src={user.avatar}
                           size={44}
-                          className="ring-2 ring-[rgb(var(--border-color))] group-hover:ring-[#107c10]/30 transition-all"
+                          className="ring-2 ring-[rgb(var(--border-color))] group-hover:ring-link/30 transition-all"
                         />
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2">
@@ -1046,7 +1097,7 @@ export default function UsersPage() {
                               ) : (
                                 <Link
                                   href={`/profile/${user.id}`}
-                                  className="text-[rgb(var(--text-primary))] font-semibold truncate text-sm hover:text-[#107c10] transition-colors block"
+                                  className="text-[rgb(var(--text-primary))] font-semibold truncate text-sm hover:text-link transition-colors block"
                                 >
                                   {user.name}
                                 </Link>
@@ -1101,11 +1152,11 @@ export default function UsersPage() {
                                 user.id
                               )
                             }
-                            className="relative flex-shrink-0 text-[rgb(var(--text-secondary))] hover:text-[#107c10] transition-colors p-1 group/copy"
+                            className="relative flex-shrink-0 text-[rgb(var(--text-secondary))] hover:text-link transition-colors p-1 group/copy"
                             title="Copy to clipboard"
                           >
                             {copiedId === user.id ? (
-                              <span className="text-green-400 text-xs">✓</span>
+                              <CheckDraw size={12} className="text-green-400" />
                             ) : (
                               <FaCopy size={12} />
                             )}
@@ -1128,12 +1179,19 @@ export default function UsersPage() {
                           }`}
                         >
                           {getRoleIcon(user.role)}
-                          <span className="capitalize">{user.role}</span>
+                          <span className="capitalize">
+                            {user.role === "openlive" ? "OpenLIVE" : user.role}
+                          </span>
                         </span>
                       </div>
 
-                      <div className="col-span-1 flex items-center justify-center">
+                      <div className="col-span-1 flex flex-col items-center justify-center gap-1">
                         <StatusPill status={user.status} />
+                        {user.status === "suspended" && user.suspendedUntil && (
+                          <span className="text-xs text-[rgb(var(--text-muted))] text-center">
+                            until {formatShortDate(user.suspendedUntil)}
+                          </span>
+                        )}
                       </div>
 
                       {/* Provider */}
@@ -1157,7 +1215,7 @@ export default function UsersPage() {
                       <div className="col-span-1 flex items-center justify-center">
                         <Link
                           href={`/dashboard/submissions?userId=${encodeURIComponent(user.id)}&userName=${encodeURIComponent(user.name)}`}
-                          className="text-sm font-semibold text-[#107c10] hover:underline px-3 py-1 rounded-md bg-[#107c10]/10"
+                          className="text-sm font-semibold text-link hover:underline px-3 py-1 rounded-md bg-olive/10"
                           title={`View corrections from ${user.name}`}
                         >
                           {user.submissionsCount}
@@ -1192,7 +1250,7 @@ export default function UsersPage() {
                                 openMenuId === user.id ? null : user.id
                               )
                             }
-                            className="p-2.5 hover:bg-[#107c10]/20 rounded-lg transition-all border border-transparent hover:border-[#107c10]/30"
+                            className="p-2.5 hover:bg-olive/20 rounded-lg transition-all border border-transparent hover:border-link/30"
                             aria-label={`Actions for ${user.name}`}
                             aria-expanded={openMenuId === user.id}
                             aria-haspopup="true"
@@ -1215,8 +1273,13 @@ export default function UsersPage() {
                             />
                             <div className="absolute right-0 mt-2 w-64 bg-[rgb(var(--bg-card))] border border-[rgb(var(--border-color))] rounded-lg shadow-xl z-20">
                               <div className="py-1">
+                                {!canModerate(user) && (
+                                  <p className="px-4 py-2 text-xs text-[rgb(var(--text-muted))]">
+                                    Only developers can manage admins.
+                                  </p>
+                                )}
                                 {/* Restore Account - Only for deleted users */}
-                                {user.status === "deleted" && (
+                                {user.status === "deleted" && canModerate(user) && (
                                   <button
                                     onClick={() => {
                                       handleRestoreUserClick(user);
@@ -1253,37 +1316,39 @@ export default function UsersPage() {
                                       >
                                         View corrections
                                       </Link>
-                                      <button
-                                        onClick={() => {
-                                          setSelectedUser(user);
-                                          // Set initial state based on current status
-                                          if (user.status === "blocked") {
-                                            setSuspendDays(0); // Blocked
-                                          } else if (
-                                            user.status === "restricted"
-                                          ) {
-                                            setSuspendDays(-2); // Restricted
-                                          } else if (
-                                            user.status === "suspended"
-                                          ) {
-                                            setSuspendDays(7); // Default to 7 days for updates
-                                          } else {
-                                            setSuspendDays(7); // Default
-                                          }
-                                          setShowSuspendModal(true);
-                                          setOpenMenuId(null);
-                                        }}
-                                        className="w-full px-4 py-2 text-left text-yellow-500 hover:bg-[rgb(var(--bg-card-alt))] flex items-center gap-2"
-                                      >
-                                        <FaClock size={12} />
-                                        {user.status === "suspended"
-                                          ? "Update Suspension"
-                                          : user.status === "restricted"
-                                          ? "Update Restrictions"
-                                          : user.status === "blocked"
-                                          ? "Unblock User"
-                                          : "Moderation"}
-                                      </button>
+                                      {canModerate(user) && (
+                                        <button
+                                          onClick={() => {
+                                            setSelectedUser(user);
+                                            // Set initial state based on current status
+                                            if (user.status === "blocked") {
+                                              setSuspendDays(0); // Blocked
+                                            } else if (
+                                              user.status === "restricted"
+                                            ) {
+                                              setSuspendDays(-2); // Restricted
+                                            } else if (
+                                              user.status === "suspended"
+                                            ) {
+                                              setSuspendDays(7); // Default to 7 days for updates
+                                            } else {
+                                              setSuspendDays(7); // Default
+                                            }
+                                            setShowSuspendModal(true);
+                                            setOpenMenuId(null);
+                                          }}
+                                          className="w-full px-4 py-2 text-left text-yellow-500 hover:bg-[rgb(var(--bg-card-alt))] flex items-center gap-2"
+                                        >
+                                          <FaClock size={12} />
+                                          {user.status === "suspended"
+                                            ? "Update Suspension"
+                                            : user.status === "restricted"
+                                            ? "Update Restrictions"
+                                            : user.status === "blocked"
+                                            ? "Unblock User"
+                                            : "Moderation"}
+                                        </button>
+                                      )}
                                     </>
                                   )}
                               </div>
@@ -1299,301 +1364,208 @@ export default function UsersPage() {
           </div>
 
           {/* Mobile/Tablet Card View (XL screens use table) */}
-          <div className="xl:hidden space-y-3">
+          <div className={`xl:hidden space-y-2 ${entrance}`}>
             {loading ? (
-              <div className="bg-[rgb(var(--bg-card))] rounded-lg p-12 text-center">
-                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-[#107c10] mx-auto mb-4"></div>
-                <p className="text-[rgb(var(--text-secondary))]">Loading users...</p>
-              </div>
+              <DashboardCardsSkeleton />
             ) : paginatedUsers.length === 0 ? (
               <div className="bg-[rgb(var(--bg-card))] rounded-lg p-8 text-center text-[rgb(var(--text-secondary))]">
                 No users found
               </div>
             ) : (
               paginatedUsers.map((user) => {
-                // Calculate approval rate excluding pending submissions
-                // Only count approved + rejected in denominator
                 const reviewedCount = user.approvedCount + user.rejectedCount;
-                const approvalRate =
-                  reviewedCount > 0
-                    ? ((user.approvedCount / reviewedCount) * 100).toFixed(1)
-                    : null;
+                const isDeleted = user.status === "deleted";
+                const name =
+                  isDeleted && user.archivedName ? user.archivedName : user.name;
+                // The third line only appears when there is something to say
+                const hasDetails =
+                  user.role !== "user" ||
+                  user.status !== "active" ||
+                  user.submissionsCount > 0;
+                const menuItem =
+                  "flex w-full items-center gap-2 px-4 py-3 text-left text-sm hover:bg-[rgb(var(--bg-card-alt))] touch-manipulation";
+                const correctionsHref = `/dashboard/submissions?userId=${encodeURIComponent(user.id)}&userName=${encodeURIComponent(user.name)}`;
+                const identity = (
+                  <>
+                    <UserAvatar name={name} src={user.avatar} size={40} />
+                    <span className="min-w-0">
+                      <span className="block truncate text-base font-semibold text-[rgb(var(--text-primary))]">
+                        {name}
+                      </span>
+                      <span className="flex items-center gap-1.5 text-xs text-[rgb(var(--text-muted))]">
+                        {getProviderIcon(user.provider)}
+                        <span className="truncate">
+                          {getProviderName(user.provider)} ·{" "}
+                          <span title={formatFullDateTime(user.lastLoginAt)}>
+                            {formatRelativeTime(user.lastLoginAt)}
+                          </span>
+                        </span>
+                      </span>
+                    </span>
+                  </>
+                );
 
                 return (
-                  <div
-                    key={user.id}
-                    className="dashboard-surface p-4 space-y-3"
-                  >
-                    {/* Header Row */}
-                    <div className="flex items-start justify-between">
-                      <div className="flex items-center gap-3 flex-1 min-w-0">
-                        {/* Avatar - Hidden on small screens */}
-                        <div className="hidden sm:block flex-shrink-0">
-                          <UserAvatar
-                            name={
-                              user.status === "deleted" && user.archivedName
-                                ? user.archivedName
-                                : user.name
-                            }
-                            src={user.avatar}
-                            size={48}
-                          />
+                  <div key={user.id} className="dashboard-surface py-2 pl-3 pr-1">
+                    <div className="flex items-center gap-2">
+                      {isDeleted ? (
+                        <div className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3">
+                          {identity}
                         </div>
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 mb-1">
-                            <div className="flex-1 min-w-0">
-                              {user.status === "deleted" ? (
-                                <div>
-                                  <span
-                                    className="text-[rgb(var(--text-primary))] font-semibold truncate text-base block"
-                                    title={
-                                      user.archivedName
-                                        ? `Original name: ${user.archivedName}`
-                                        : undefined
-                                    }
-                                  >
-                                    {user.archivedName || user.name}
-                                  </span>
-                                  <span className="text-xs text-[rgb(var(--text-muted))] truncate block">
-                                    (Deleted Account)
-                                  </span>
-                                </div>
-                              ) : (
-                                <Link
-                                  href={`/profile/${user.id}`}
-                                  className="text-[rgb(var(--text-primary))] font-semibold truncate text-base hover:text-[#107c10] transition-colors block"
-                                >
-                                  {user.name}
-                                </Link>
-                              )}
-                            </div>
-                            {user.role === "admin" && (
-                              <div className="relative group">
-                                <FaUserShield
-                                  className="text-red-500"
-                                  size={16}
-                                />
-                                <span className="absolute left-1/2 -translate-x-1/2 bottom-full mb-2 px-2 py-1 bg-[rgb(var(--bg-card))] text-[rgb(var(--text-primary))] text-xs rounded whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-10 border border-[rgb(var(--border-color))] shadow-lg">
-                                  Admin
-                                </span>
-                              </div>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-2 text-sm">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setRevealedProviderIds((prev) => {
-                                  const next = new Set(prev);
-                                  if (next.has(user.id)) next.delete(user.id);
-                                  else next.add(user.id);
-                                  return next;
-                                })
-                              }
-                              className={`truncate font-mono text-xs text-[rgb(var(--text-secondary))] transition-all duration-200 cursor-pointer text-left touch-manipulation ${
-                                revealedProviderIds.has(user.id)
-                                  ? "blur-none"
-                                  : "blur-[3px]"
-                              }`}
-                              title={
-                                revealedProviderIds.has(user.id)
-                                  ? "Hide provider ID"
-                                  : "Tap to reveal provider ID"
-                              }
-                              aria-pressed={revealedProviderIds.has(user.id)}
-                            >
-                              {user.providerInfo?.providerAccountId || user.id}
-                            </button>
-                            <button
-                              onClick={() =>
-                                copyToClipboard(
-                                  user.providerInfo?.providerAccountId ||
-                                    user.id,
-                                  user.id
-                                )
-                              }
-                              className="relative flex-shrink-0 text-[rgb(var(--text-secondary))] hover:text-[#107c10] transition-colors p-1 group/copy"
-                              title="Copy to clipboard"
-                            >
-                              {copiedId === user.id ? (
-                                <span className="text-green-400 text-xs">
-                                  ✓
-                                </span>
-                              ) : (
-                                <FaCopy size={10} />
-                              )}
-                              <span className="absolute left-1/2 -translate-x-1/2 bottom-full mb-1 px-2 py-1 bg-gray-800 text-white text-xs rounded whitespace-nowrap opacity-0 group-hover/copy:opacity-100 transition-opacity pointer-events-none z-10">
-                                Copy ID
-                              </span>
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                      {/* Actions Button */}
-                      <div className="relative flex-shrink-0">
-                        {!isCurrentUser(user.id) && (
-                          <button
-                            onClick={() =>
-                              setOpenMenuId(
-                                openMenuId === user.id ? null : user.id
-                              )
-                            }
-                            className="p-2.5 hover:bg-[rgb(var(--bg-card))] rounded-lg transition-colors touch-manipulation"
-                            aria-label="User actions"
-                          >
-                            <FaEllipsisV className="text-[rgb(var(--text-secondary))]" size={18} />
-                          </button>
-                        )}
+                      ) : (
+                        <Link
+                          href={`/profile/${user.id}`}
+                          className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 touch-manipulation"
+                        >
+                          {identity}
+                        </Link>
+                      )}
 
-                        {/* Dropdown Menu */}
+                      <div className="relative shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOpenMenuId(openMenuId === user.id ? null : user.id)
+                          }
+                          className="flex h-11 w-11 items-center justify-center rounded-lg transition-colors hover:bg-[rgb(var(--bg-card-alt))] touch-manipulation"
+                          aria-label={`Actions for ${name}`}
+                          aria-expanded={openMenuId === user.id}
+                          aria-haspopup="true"
+                        >
+                          <FaEllipsisV
+                            className="text-[rgb(var(--text-secondary))]"
+                            size={18}
+                          />
+                        </button>
+
                         {openMenuId === user.id && (
                           <>
                             <div
                               className="fixed inset-0 z-10"
                               onClick={() => setOpenMenuId(null)}
                             />
-                            <div className="absolute right-0 mt-2 w-64 bg-[rgb(var(--bg-card))] border border-[rgb(var(--border-color))] rounded-lg shadow-xl z-20">
-                              <div className="py-1">
-                                {/* Restore Account - Only for deleted users */}
-                                {user.status === "deleted" && (
+                            <div className="absolute right-0 z-20 mt-1 w-64 rounded-lg border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card))] py-1 shadow-xl">
+                              {!canModerate(user) && (
+                                <p className="px-4 py-2 text-xs text-[rgb(var(--text-muted))]">
+                                  Only developers can manage admins.
+                                </p>
+                              )}
+                              {isDeleted && canModerate(user) && (
+                                <button
+                                  onClick={() => {
+                                    handleRestoreUserClick(user);
+                                    setOpenMenuId(null);
+                                  }}
+                                  className={`${menuItem} text-green-500`}
+                                >
+                                  <FaTrashRestore size={14} />
+                                  Restore Account
+                                </button>
+                              )}
+                              {!isDeleted && canChangeRole(user) && (
+                                <button
+                                  onClick={() => {
+                                    setSelectedUser(user);
+                                    setPendingRole(user.role);
+                                    setShowRoleModal(true);
+                                    setOpenMenuId(null);
+                                  }}
+                                  className={`${menuItem} text-[rgb(var(--text-primary))]`}
+                                >
+                                  <FaUserShield size={14} />
+                                  Change Permissions
+                                </button>
+                              )}
+                              {!isDeleted &&
+                                !isCurrentUser(user.id) &&
+                                canModerate(user) && (
                                   <button
                                     onClick={() => {
-                                      handleRestoreUserClick(user);
+                                      setSelectedUser(user);
+                                      setSuspendDays(
+                                        user.status === "blocked"
+                                          ? 0
+                                          : user.status === "restricted"
+                                          ? -2
+                                          : 7
+                                      );
+                                      setShowSuspendModal(true);
                                       setOpenMenuId(null);
                                     }}
-                                    className="w-full px-4 py-3 text-left text-green-500 hover:bg-[rgb(var(--bg-card-alt))] flex items-center gap-2 text-sm touch-manipulation"
+                                    className={`${menuItem} text-yellow-600 dark:text-yellow-400`}
                                   >
-                                    <FaTrashRestore size={14} />
-                                    Restore Account
+                                    <FaClock size={14} />
+                                    {user.status === "suspended"
+                                      ? "Update Suspension"
+                                      : user.status === "restricted"
+                                      ? "Update Restrictions"
+                                      : user.status === "blocked"
+                                      ? "Unblock User"
+                                      : "Moderation"}
                                   </button>
                                 )}
-
-                                {/* Moderation options - Only for non-deleted, non-self users */}
-                                {user.status !== "deleted" &&
-                                  !isCurrentUser(user.id) && (
-                                    <>
-                                      {canChangeRole(user) && (
-                                        <button
-                                          onClick={() => {
-                                            setSelectedUser(user);
-                                            setPendingRole(user.role);
-                                            setShowRoleModal(true);
-                                            setOpenMenuId(null);
-                                          }}
-                                          className="w-full px-4 py-3 text-left text-[rgb(var(--text-primary))] hover:bg-[rgb(var(--bg-card-alt))] flex items-center gap-2 text-sm touch-manipulation"
-                                        >
-                                          Change Permissions
-                                        </button>
-                                      )}
-                                      <button
-                                        onClick={() => {
-                                          setSelectedUser(user);
-                                          // Set initial state based on current status
-                                          if (user.status === "blocked") {
-                                            setSuspendDays(0); // Blocked
-                                          } else if (
-                                            user.status === "restricted"
-                                          ) {
-                                            setSuspendDays(-2); // Restricted
-                                          } else if (
-                                            user.status === "suspended"
-                                          ) {
-                                            setSuspendDays(7); // Default to 7 days for updates
-                                          } else {
-                                            setSuspendDays(7); // Default
-                                          }
-                                          setShowSuspendModal(true);
-                                          setOpenMenuId(null);
-                                        }}
-                                        className="w-full px-4 py-3 text-left text-yellow-600 dark:text-yellow-400 hover:bg-[rgb(var(--bg-card-alt))] flex items-center gap-2 text-sm touch-manipulation"
-                                      >
-                                        <FaClock size={14} />
-                                        {user.status === "suspended"
-                                          ? "Update Suspension"
-                                          : user.status === "restricted"
-                                          ? "Update Restrictions"
-                                          : user.status === "blocked"
-                                          ? "Unblock User"
-                                          : "Moderation"}
-                                      </button>
-                                    </>
-                                  )}
-                              </div>
+                              {!isDeleted && (
+                                <Link
+                                  href={correctionsHref}
+                                  onClick={() => setOpenMenuId(null)}
+                                  className={`${menuItem} text-[rgb(var(--text-primary))]`}
+                                >
+                                  <FaChartBar size={14} />
+                                  View corrections
+                                </Link>
+                              )}
+                              <button
+                                onClick={() => {
+                                  copyToClipboard(
+                                    user.providerInfo?.providerAccountId || user.id,
+                                    user.id
+                                  );
+                                  setOpenMenuId(null);
+                                  showToast("ID copied", 2000);
+                                }}
+                                className={`${menuItem} text-[rgb(var(--text-primary))]`}
+                              >
+                                <FaCopy size={14} />
+                                Copy ID
+                              </button>
                             </div>
                           </>
                         )}
                       </div>
                     </div>
 
-                    {/* Badges Row */}
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`px-2.5 py-1.5 rounded-md text-xs border flex items-center gap-1.5 ${
-                          user.role === "admin"
-                            ? "bg-red-500/20 dark:bg-red-900/30 text-red-600 dark:text-red-400 border-red-500/50 dark:border-red-500/30"
-                            : user.role === "reviewer"
-                            ? "bg-blue-500/20 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 border-blue-500/50 dark:border-blue-500/30"
-                            : "bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-secondary))] border-[rgb(var(--border-color))]"
-                        }`}
-                      >
-                        {getRoleIcon(user.role)}
-                        <span className="capitalize font-medium">
-                          {user.role}
-                        </span>
-                      </span>
-                      {user.status !== "active" && (
-                        <StatusPill status={user.status} />
-                      )}
-                      <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-secondary))]">
-                        {getProviderIcon(user.provider)}
-                        <span>{getProviderName(user.provider)}</span>
+                    {hasDetails && (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pb-1 pl-[3.25rem] pt-1 text-xs text-[rgb(var(--text-secondary))]">
+                        {user.role !== "user" && (
+                          <span className="flex items-center gap-1.5 rounded-md border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] px-2 py-1 font-medium">
+                            {getRoleIcon(user.role)}
+                            <span className="capitalize">
+                              {user.role === "openlive" ? "OpenLIVE" : user.role}
+                            </span>
+                          </span>
+                        )}
+                        {user.status !== "active" && (
+                          <StatusPill status={user.status} />
+                        )}
+                        {user.status === "suspended" && user.suspendedUntil && (
+                          <span>until {formatShortDate(user.suspendedUntil)}</span>
+                        )}
+                        {user.submissionsCount > 0 && (
+                          <Link
+                            href={correctionsHref}
+                            className="-my-2 py-2 font-medium text-link hover:underline touch-manipulation"
+                          >
+                            {user.submissionsCount}{" "}
+                            {user.submissionsCount === 1 ? "correction" : "corrections"}
+                          </Link>
+                        )}
+                        {reviewedCount > 0 && (
+                          <span>
+                            {Math.round((user.approvedCount / reviewedCount) * 100)}% approved
+                          </span>
+                        )}
                       </div>
-                    </div>
-
-                    {/* Stats Grid */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-[rgb(var(--border-color))]">
-                      <div>
-                        <div className="flex items-center gap-1.5 text-[rgb(var(--text-muted))] text-xs mb-1">
-                          <FaCalendarAlt size={10} />
-                          <span>Last Active</span>
-                        </div>
-                        <p
-                          className="text-[rgb(var(--text-primary))] text-sm font-medium"
-                          title={formatFullDateTime(user.lastLoginAt)}
-                        >
-                          {formatRelativeTime(user.lastLoginAt)}
-                        </p>
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-1.5 text-[rgb(var(--text-muted))] text-xs mb-1">
-                          <FaChartBar size={10} />
-                          <span>Submissions</span>
-                        </div>
-                        <Link
-                          href={`/dashboard/submissions?userId=${encodeURIComponent(user.id)}&userName=${encodeURIComponent(user.name)}`}
-                          className="text-[#107c10] text-sm font-medium hover:underline"
-                          title={`View corrections from ${user.name}`}
-                        >
-                          {user.submissionsCount} corrections
-                        </Link>
-                      </div>
-                      <div>
-                        <div className="text-[rgb(var(--text-muted))] text-xs mb-1">
-                          Approved
-                        </div>
-                        <p className="text-green-600 dark:text-green-400 text-sm font-medium">
-                          {user.approvedCount}
-                        </p>
-                      </div>
-                      <div>
-                        <div className="text-[rgb(var(--text-muted))] text-xs mb-1">
-                          Approval Rate
-                        </div>
-                        <p className="text-[rgb(var(--text-primary))] text-sm font-medium">
-                          {approvalRate !== null ? `${approvalRate}%` : "—"}
-                        </p>
-                      </div>
-                    </div>
+                    )}
                   </div>
                 );
               })
@@ -1606,7 +1578,7 @@ export default function UsersPage() {
               <button
                 onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                 disabled={currentPage === 1}
-                className="p-2.5 sm:p-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-[#107c10] transition-colors disabled:opacity-50 disabled:cursor-not-allowed touch-manipulation"
+                className="p-2.5 sm:p-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-link transition-colors disabled:opacity-50 disabled:cursor-not-allowed touch-manipulation"
                 aria-label="Previous page"
                 aria-disabled={currentPage === 1}
                 onKeyDown={(e) => {
@@ -1625,7 +1597,7 @@ export default function UsersPage() {
                   setCurrentPage((p) => Math.min(totalPages, p + 1))
                 }
                 disabled={currentPage === totalPages}
-                className="p-2.5 sm:p-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-[#107c10] transition-colors disabled:opacity-50 disabled:cursor-not-allowed touch-manipulation"
+                className="p-2.5 sm:p-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-link transition-colors disabled:opacity-50 disabled:cursor-not-allowed touch-manipulation"
                 aria-label="Next page"
                 aria-disabled={currentPage === totalPages}
                 onKeyDown={(e) => {
@@ -1643,7 +1615,7 @@ export default function UsersPage() {
 
       {/* Change Role Modal */}
       {showRoleModal && selectedUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 dark:bg-black/75 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center modal-scrim p-4">
           <div className="bg-[rgb(var(--bg-card))] rounded-lg max-w-md w-full p-4 sm:p-6 border border-[rgb(var(--border-color))] max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg sm:text-xl font-bold text-[rgb(var(--text-primary))]">
@@ -1666,11 +1638,16 @@ export default function UsersPage() {
               Change role for{" "}
               <strong className="text-[rgb(var(--text-primary))]">{selectedUser.name}</strong>
               <span className="block text-xs mt-1 text-[rgb(var(--text-muted))]">
-                Current: <span className="capitalize">{selectedUser.role}</span>
+                Current:{" "}
+                <span className="capitalize">
+                  {selectedUser.role === "openlive"
+                    ? "OpenLIVE developer"
+                    : selectedUser.role}
+                </span>
               </span>
             </p>
             <div className="space-y-2 mb-4 sm:mb-6">
-              {(["user", "reviewer", "admin"] as const).map((role) => {
+              {(["user", "openlive", "reviewer", "admin"] as const).map((role) => {
                 const isAdminRole = role === "admin";
                 const canSelectAdmin = canPromoteToAdmin();
                 const isDisabled = isAdminRole && !canSelectAdmin;
@@ -1695,12 +1672,12 @@ export default function UsersPage() {
                           setPendingRole(role);
                         }
                       }}
-                      className="text-[#107c10]"
+                      className="text-link"
                     />
                     <div className="flex items-center gap-2 flex-1">
                       {getRoleIcon(role)}
                       <span className="text-[rgb(var(--text-primary))] capitalize text-sm sm:text-base">
-                        {role}
+                        {role === "openlive" ? "OpenLIVE developer" : role}
                       </span>
                       {role === selectedUser.role && (
                         <span className="text-xs text-[rgb(var(--text-muted))] ml-auto">
@@ -1720,14 +1697,8 @@ export default function UsersPage() {
             
             {/* Reason Field - Only required when demoting */}
             {(() => {
-              const roleHierarchy = { user: 0, reviewer: 1, admin: 2 };
-              const currentRoleLevel =
-                roleHierarchy[
-                  selectedUser.role as keyof typeof roleHierarchy
-                ] ?? 0;
-              const selectedRoleLevel =
-                roleHierarchy[pendingRole as keyof typeof roleHierarchy] ?? 0;
-              const isDemoting = selectedRoleLevel < currentRoleLevel;
+              const isDemoting =
+                ROLE_LEVEL[pendingRole] < ROLE_LEVEL[selectedUser.role];
               
               return (
                 <div className="mb-4 sm:mb-6">
@@ -1739,7 +1710,7 @@ export default function UsersPage() {
                     onChange={(e) => setRoleChangeReason(e.target.value)}
                     placeholder={isDemoting ? "Enter reason for demoting this user..." : "Optional reason for role change..."}
                     rows={3}
-                    className="w-full px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-[#107c10] focus:outline-none resize-none"
+                    className="w-full px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-link focus:outline-none resize-none"
                     required={isDemoting}
                   />
                   {isDemoting && (
@@ -1765,7 +1736,7 @@ export default function UsersPage() {
               </button>
               <button
                 onClick={() => handleRoleChange(pendingRole)}
-                className="flex-1 min-h-[44px] px-4 py-2.5 sm:py-2 bg-[#107c10] hover:bg-[#0d6b0d] text-white rounded-lg transition-colors text-sm sm:text-base touch-manipulation"
+                className="flex-1 min-h-[44px] px-4 py-2.5 sm:py-2 bg-olive hover:bg-olive-hover text-white rounded-lg transition-colors text-sm sm:text-base touch-manipulation"
               >
                 Save Changes
               </button>
@@ -1776,7 +1747,7 @@ export default function UsersPage() {
 
       {/* Suspend/Block Modal */}
       {showSuspendModal && selectedUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 dark:bg-black/75 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center modal-scrim p-4">
           <div className="bg-[rgb(var(--bg-card))] rounded-lg max-w-lg w-full border border-[rgb(var(--border-color))] max-h-[90vh] flex flex-col overflow-hidden">
             {/* Header */}
             <div className="shrink-0 p-4 sm:p-6 border-b border-[rgb(var(--border-color))]">
@@ -1843,14 +1814,14 @@ export default function UsersPage() {
                   </label>
                 )}
 
-                <label className="flex items-center justify-between p-4 bg-[rgb(var(--bg-card-alt))] rounded-lg cursor-pointer hover:bg-[rgb(var(--bg-card))] border border-transparent hover:border-[#107c10]/50 transition-all group">
+                <label className="flex items-center justify-between p-4 bg-[rgb(var(--bg-card-alt))] rounded-lg cursor-pointer hover:bg-[rgb(var(--bg-card))] border border-transparent hover:border-link/50 transition-all group">
                   <div className="flex items-center gap-3">
                     <input
                       type="radio"
                       name="suspendDuration"
                       checked={suspendDays === 3}
                       onChange={() => setSuspendDays(3)}
-                      className="text-[#107c10] w-4 h-4"
+                      className="text-link w-4 h-4"
                     />
                     <span className="text-[rgb(var(--text-primary))] font-medium">3 Days</span>
                   </div>
@@ -1859,14 +1830,14 @@ export default function UsersPage() {
                   </span>
                 </label>
 
-                <label className="flex items-center justify-between p-4 bg-[rgb(var(--bg-card-alt))] rounded-lg cursor-pointer hover:bg-[rgb(var(--bg-card))] border border-transparent hover:border-[#107c10]/50 transition-all group">
+                <label className="flex items-center justify-between p-4 bg-[rgb(var(--bg-card-alt))] rounded-lg cursor-pointer hover:bg-[rgb(var(--bg-card))] border border-transparent hover:border-link/50 transition-all group">
                   <div className="flex items-center gap-3">
                     <input
                       type="radio"
                       name="suspendDuration"
                       checked={suspendDays === 7}
                       onChange={() => setSuspendDays(7)}
-                      className="text-[#107c10] w-4 h-4"
+                      className="text-link w-4 h-4"
                     />
                     <span className="text-[rgb(var(--text-primary))] font-medium">7 Days</span>
                   </div>
@@ -1875,14 +1846,14 @@ export default function UsersPage() {
                   </span>
                 </label>
 
-                <label className="flex items-center justify-between p-4 bg-[rgb(var(--bg-card-alt))] rounded-lg cursor-pointer hover:bg-[rgb(var(--bg-card))] border border-transparent hover:border-[#107c10]/50 transition-all group">
+                <label className="flex items-center justify-between p-4 bg-[rgb(var(--bg-card-alt))] rounded-lg cursor-pointer hover:bg-[rgb(var(--bg-card))] border border-transparent hover:border-link/50 transition-all group">
                   <div className="flex items-center gap-3">
                     <input
                       type="radio"
                       name="suspendDuration"
                       checked={suspendDays === 30}
                       onChange={() => setSuspendDays(30)}
-                      className="text-[#107c10] w-4 h-4"
+                      className="text-link w-4 h-4"
                     />
                     <span className="text-[rgb(var(--text-primary))] font-medium">30 Days</span>
                   </div>
@@ -1938,7 +1909,7 @@ export default function UsersPage() {
                   onChange={(e) => setSuspendReason(e.target.value)}
                   placeholder="Enter reason for this moderation action..."
                   rows={3}
-                  className="w-full px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-[#107c10] focus:outline-none resize-none"
+                  className="w-full px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-link focus:outline-none resize-none"
                   required
                 />
                 <p className="text-xs text-[rgb(var(--text-secondary))] mt-1">
@@ -2009,7 +1980,7 @@ export default function UsersPage() {
                     // Permanent ban - show confirmation
                     showConfirmation(
                       "Confirm Permanent Ban",
-                      `Are you sure you want to permanently ban ${selectedUser.name}? They will be unable to sign in and their provider will be added to the ban list. This action cannot be easily undone.`,
+                      `Are you sure you want to permanently ban ${selectedUser.name}? They will be unable to sign in, and their sign-in is added to the ban list until someone unblocks them.`,
                       "danger",
                       () => {
                         setShowSuspendModal(false);
@@ -2031,7 +2002,7 @@ export default function UsersPage() {
                 }}
                 className={`flex-1 px-4 py-2.5 rounded-lg transition-colors font-medium ${
                   suspendDays === -1
-                    ? "bg-green-600 hover:bg-green-700 text-white"
+                    ? "bg-olive hover:bg-olive-hover text-white"
                     : suspendDays === -2
                     ? "bg-orange-600 hover:bg-orange-700 text-white"
                     : suspendDays === 0
@@ -2054,7 +2025,7 @@ export default function UsersPage() {
 
       {/* Restore Account Confirmation Modal */}
       {showRestoreModal && userToRestore && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 dark:bg-black/75 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center modal-scrim p-4">
           <div className="bg-[rgb(var(--bg-card))] rounded-lg max-w-md w-full border border-[rgb(var(--border-color))]">
             {/* Header */}
             <div className="p-6 border-b border-[rgb(var(--border-color))]">
@@ -2142,21 +2113,11 @@ export default function UsersPage() {
               </button>
               <button
                 onClick={handleRestoreUser}
-                className="flex-1 px-4 py-2.5 bg-green-600 hover:bg-green-700 text-white rounded-lg transition-colors font-medium"
+                className="flex-1 px-4 py-2.5 bg-olive hover:bg-olive-hover text-white rounded-lg transition-colors font-medium"
               >
                 Restore Account
               </button>
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* Success Message Toast */}
-      {successMessage && (
-        <div className="fixed top-4 right-4 z-50 animate-fade-in">
-          <div className="bg-green-600 text-white px-6 py-3 rounded-lg shadow-lg flex items-center gap-3">
-            <span className="text-2xl">✓</span>
-            <span className="font-medium">{successMessage}</span>
           </div>
         </div>
       )}

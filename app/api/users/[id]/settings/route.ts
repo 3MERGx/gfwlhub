@@ -52,7 +52,7 @@ export async function GET(
         showStatistics: user.settings?.showStatistics ?? true,
         emailNotifications: user.settings?.emailNotifications ?? false,
         reviewNotifications: user.settings?.reviewNotifications ?? false,
-        theme: user.settings?.theme ?? "dark",
+        theme: user.settings?.theme ?? null,
       },
       {
         headers: {

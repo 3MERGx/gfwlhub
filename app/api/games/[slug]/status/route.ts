@@ -4,6 +4,8 @@ import { sanitizeString, rateLimiters, getClientIdentifier } from "@/lib/securit
 import { requireSession } from "@/lib/api-auth";
 import { canManageUsers } from "@/lib/crowdsource-service-mongodb";
 import { internalError, jsonError } from "@/lib/api-error";
+import { getGameBySlug } from "@/lib/games-service";
+import { missingRequired } from "@/lib/game-completeness";
 
 // GET - Get game status (check if it has required fields and is ready to publish)
 export async function GET(
@@ -35,18 +37,14 @@ export async function GET(
       return jsonError("Game not found", 404);
     }
 
+    const shown = (await getGameBySlug(sanitizedSlug)) ?? game;
     const requiredFields = {
-      title: !!game.title,
-      releaseDate: !!game.releaseDate,
-      developer: !!game.developer,
-      publisher: !!game.publisher,
+      title: !!shown.title,
+      releaseDate: !!shown.releaseDate,
+      developer: !!shown.developer,
+      publisher: !!shown.publisher,
     };
-
-    const hasRequiredFields =
-      requiredFields.title &&
-      requiredFields.releaseDate &&
-      requiredFields.developer &&
-      requiredFields.publisher;
+    const hasRequiredFields = missingRequired(shown).length === 0;
 
     const status: {
       hasRequiredFields: boolean;

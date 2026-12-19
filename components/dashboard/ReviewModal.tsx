@@ -101,7 +101,7 @@ export default function ReviewModal({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        if (!closeOnEscape) return;
+        if (!closeOnEscape || event.defaultPrevented) return;
         event.preventDefault();
         onClose();
         return;
@@ -175,11 +175,8 @@ export default function ReviewModal({
               ) : null}
             </div>
             {(submittedBy || submittedAtValid) && (
-              <p className="mt-1 text-xs sm:text-sm text-[rgb(var(--text-secondary))] flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              <p className="mt-1 text-xs sm:text-sm text-[rgb(var(--text-secondary))] flex flex-wrap items-center gap-x-3 gap-y-0.5">
                 {submittedBy}
-                {submittedBy && submittedAtValid ? (
-                  <span aria-hidden="true">·</span>
-                ) : null}
                 {submittedAtValid && submittedAtDate ? (
                   <time
                     dateTime={submittedAtDate.toISOString()}

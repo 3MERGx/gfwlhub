@@ -3,6 +3,8 @@
 import { SessionProvider } from "next-auth/react";
 import { ReactNode } from "react";
 import { ThemeProvider } from "./ThemeProvider";
+import { ThemeSync } from "./ThemeSync";
+import { NavigationHistory } from "./NavigationHistory";
 import { SessionRefetchOnUserUpdate } from "./SessionRefetchOnUserUpdate";
 
 export function Providers({ children }: { children: ReactNode }) {
@@ -12,7 +14,11 @@ export function Providers({ children }: { children: ReactNode }) {
       refetchOnWindowFocus={true} // Refetch when user returns to the tab
     >
       <SessionRefetchOnUserUpdate />
-      <ThemeProvider>{children}</ThemeProvider>
+      <ThemeProvider>
+        <ThemeSync />
+        <NavigationHistory />
+        {children}
+      </ThemeProvider>
     </SessionProvider>
   );
 }

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getGFWLDatabase } from "@/lib/mongodb";
 import { safeLog, rateLimiters, getClientIdentifier } from "@/lib/security";
 import { requireAdmin } from "@/lib/api-auth";
+import { effectiveStatus } from "@/lib/account-status";
 
 // Helper to convert MongoDB user to our User format
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -15,7 +16,7 @@ function toUser(doc: any) {
     email: doc.email,
     avatar: doc.image, // Use Google image field
     role: doc.role || "user",
-    status: doc.status || "active",
+    status: effectiveStatus(doc),
     provider: providerInfo.provider || "google",
     providerId: providerInfo.providerAccountId || "N/A",
     createdAt: doc.createdAt ? new Date(doc.createdAt) : new Date(),

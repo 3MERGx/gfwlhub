@@ -1,11 +1,11 @@
 import { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Download GFWL Legacy Bypass",
+  title: "Download GFWL Legacy Activation Tool",
   description:
-    "Download the GFWL Legacy Bypass for legacy 5x5 GFWL titles. Fixes Games for Windows LIVE activation on Windows 10/11. For compatible titles only.",
+    "Download the GFWL Legacy Activation Tool for legacy 5x5 GFWL titles. Fixes Games for Windows LIVE activation on Windows 10/11. For compatible titles only.",
   keywords: [
-    "GFWL Legacy Bypass",
+    "GFWL Legacy Activation Tool",
     "Games for Windows LIVE fix",
     "GFWL activation key",
     "GTA 4 GFWL fix",
@@ -20,7 +20,7 @@ export const metadata: Metadata = {
     "XLLN alternative",
   ],
   openGraph: {
-    title: "Download GFWL Legacy Bypass | GFWL Hub",
+    title: "Download GFWL Legacy Activation Tool | GFWL Hub",
     description:
       "Free tool for legacy 5x5 GFWL titles. Helps preserve access to compatible games on Windows 10/11.",
     type: "website",
@@ -28,7 +28,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "Download GFWL Legacy Bypass | GFWL Hub",
+    title: "Download GFWL Legacy Activation Tool | GFWL Hub",
     description:
       "Free tool for legacy 5x5 GFWL titles. Helps preserve access to compatible games on Windows 10/11.",
   },

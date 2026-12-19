@@ -28,7 +28,7 @@ function UserAvatar({
 
   return (
     <span
-      className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-[#107c10] to-[#0d6b0d] font-bold text-white ${className}`}
+      className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-olive to-olive-hover font-bold text-white ${className}`}
       style={{ width: size, height: size, fontSize: Math.max(12, size * 0.38) }}
       aria-hidden
     >

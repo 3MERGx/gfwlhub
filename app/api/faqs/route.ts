@@ -1,11 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getGFWLDatabase } from "@/lib/mongodb";
 import { safeLog, sanitizeString, rateLimiters, getClientIdentifier } from "@/lib/security";
+import { sanitizeHtml } from "@/lib/sanitize-html";
 import { toObjectId } from "@/lib/mongo-sanitize";
 import { requireAdmin } from "@/lib/api-auth";
 import { revalidatePath } from "next/cache";
 import { validateCSRFToken } from "@/lib/csrf";
 import { triggerPusherEvent, PUSHER_EVENTS } from "@/lib/pusher-server";
+import { faqTitle, logAdminChange } from "@/lib/admin-audit";
+import { moveFaqToDeleted } from "@/lib/faq-trash";
 
 // GET - Fetch all FAQs
 export async function GET(request: Request) {
@@ -77,7 +80,7 @@ export async function POST(request: NextRequest) {
 
     // Sanitize inputs
     const sanitizedQuestion = sanitizeString(String(question || ""), 500);
-    const sanitizedAnswer = sanitizeString(String(answer || ""), 5000);
+    const sanitizedAnswer = sanitizeHtml(sanitizeString(String(answer || ""), 5000));
     const sanitizedOrder = order !== undefined ? Number(order) : 999;
 
     if (!sanitizedQuestion || !sanitizedAnswer) {
@@ -108,6 +111,13 @@ export async function POST(request: NextRequest) {
     };
 
     const result = await faqsCollection.insertOne(newFAQ);
+    await logAdminChange(auth.user, {
+      field: "faq",
+      title: faqTitle(newFAQ.question),
+      slug: "faq",
+      oldValue: null,
+      newValue: [newFAQ.question, newFAQ.answer],
+    });
 
     // Revalidate paths
     revalidatePath("/faq");
@@ -161,7 +171,7 @@ export async function PUT(request: NextRequest) {
     // Sanitize inputs
     const sanitizedId = sanitizeString(String(id || ""), 50);
     const sanitizedQuestion = sanitizeString(String(question || ""), 500);
-    const sanitizedAnswer = sanitizeString(String(answer || ""), 5000);
+    const sanitizedAnswer = sanitizeHtml(sanitizeString(String(answer || ""), 5000));
     const sanitizedOrder = order !== undefined ? Number(order) : undefined;
 
     const objectId = toObjectId(sanitizedId);
@@ -205,6 +215,7 @@ export async function PUT(request: NextRequest) {
       updateData.order = sanitizedOrder;
     }
 
+    const before = await faqsCollection.findOne({ _id: objectId });
     const result = await faqsCollection.updateOne(
       { _id: objectId },
       { $set: updateData }
@@ -212,6 +223,24 @@ export async function PUT(request: NextRequest) {
 
     if (result.matchedCount === 0) {
       return NextResponse.json({ error: "FAQ not found" }, { status: 404 });
+    }
+
+    const moved =
+      sanitizedOrder !== undefined && sanitizedOrder !== before?.order;
+    if (
+      before &&
+      (moved ||
+        before.question !== updateData.question ||
+        before.answer !== updateData.answer)
+    ) {
+      const position = (order: unknown) => (moved ? [`Position ${order}`] : []);
+      await logAdminChange(auth.user, {
+        field: "faq",
+        title: faqTitle(updateData.question),
+        slug: "faq",
+        oldValue: [before.question, before.answer, ...position(before.order)],
+        newValue: [updateData.question, updateData.answer, ...position(sanitizedOrder)],
+      });
     }
 
     // Revalidate paths
@@ -267,12 +296,20 @@ export async function DELETE(request: NextRequest) {
     }
 
     const db = await getGFWLDatabase();
-    const faqsCollection = db.collection("faqs");
-
-    const result = await faqsCollection.deleteOne({ _id: objectId });
-
-    if (result.deletedCount === 0) {
+    const faq = await db.collection("faqs").findOne({ _id: objectId });
+    // Kept in "recently deleted" so it can be restored
+    if (!(await moveFaqToDeleted(db, objectId, session.user.name || "Unknown"))) {
       return NextResponse.json({ error: "FAQ not found" }, { status: 404 });
+    }
+
+    if (faq) {
+      await logAdminChange(auth.user, {
+        field: "faq",
+        title: faqTitle(faq.question),
+        slug: "faq",
+        oldValue: [faq.question, faq.answer],
+        newValue: "Deleted",
+      });
     }
 
     // Revalidate paths

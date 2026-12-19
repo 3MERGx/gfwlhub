@@ -4,17 +4,14 @@ import { usePathname } from "next/navigation";
 import Footer from "@/components/Footer";
 
 /**
- * Wraps Footer and adds left margin on lg screens when on dashboard
- * routes (they use DashboardLayout with a fixed sidebar) so the footer
- * is not hidden behind the sidebar and aligns with main content.
+ * The public footer, left off dashboard routes: those are a workspace with a
+ * full-height sidebar, which already links back to the site.
  */
 export default function FooterWrapper() {
   const pathname = usePathname();
-  const hasSidebar = pathname?.startsWith("/dashboard");
+  const isDashboard =
+    pathname?.startsWith("/dashboard") ||
+    pathname?.startsWith("/openlive/manage");
 
-  return (
-    <div className={hasSidebar ? "lg:ml-72" : undefined}>
-      <Footer />
-    </div>
-  );
+  return isDashboard ? null : <Footer />;
 }

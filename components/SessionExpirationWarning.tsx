@@ -5,7 +5,10 @@ import { useApiInterceptor } from "@/hooks/useApiInterceptor";
 import { useSession } from "next-auth/react";
 import { useEffect, useRef } from "react";
 import { useToast } from "@/components/ui/toast-context";
-import { signOutDueToSessionEnd } from "@/lib/session-signout";
+import {
+  isSessionEndExpected,
+  signOutDueToSessionEnd,
+} from "@/lib/session-signout";
 
 /**
  * Component that tracks session expiration and shows warnings
@@ -22,6 +25,8 @@ export default function SessionExpirationWarning() {
 
   // Handle session errors (e.g., when role changes)
   useEffect(() => {
+    if (session?.error && isSessionEndExpected()) return;
+
     if (session?.error && !hasHandledErrorRef.current) {
       hasHandledErrorRef.current = true;
       

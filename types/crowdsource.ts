@@ -1,5 +1,6 @@
 // User roles and permissions
-export type UserRole = "user" | "reviewer" | "admin";
+/** "openlive" is the OpenLIVE developer: an ordinary user who can also edit OpenLIVE status. */
+export type UserRole = "user" | "openlive" | "reviewer" | "admin";
 
 export type OAuthProvider = "github" | "discord" | "google";
 
@@ -121,7 +122,13 @@ export type AuditLogAction = "create" | "update" | "delete";
 export type AuditLogField =
   | CorrectionField
   | "gameSubmission"
-  | "faqSubmission";
+  | "faqSubmission"
+  // Direct changes by an admin
+  | "gameAdded"
+  | "gamePublished"
+  | "gameVisibility"
+  | "faq"
+  | "faqOrder";
 
 export interface AuditLog {
   id: string;
@@ -243,6 +250,8 @@ export interface GameSubmission {
   reviewedByName?: string;
   reviewedAt?: Date;
   reviewNotes?: string;
+  /** Fields removed while pending because another approval already updated them. */
+  supersededFields?: string[];
 
   // Submitted game data (all fields optional, user fills what they can)
   proposedData: {

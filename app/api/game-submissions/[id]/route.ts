@@ -15,6 +15,8 @@ import { validateCSRFToken } from "@/lib/csrf";
 import { triggerPusherEvent, PUSHER_EVENTS } from "@/lib/pusher-server";
 import type { UserRole } from "@/types/crowdsource";
 import { pickAllowedGameFields, toObjectId } from "@/lib/mongo-sanitize";
+import { removeApprovedFields } from "@/lib/submission-overlap";
+import { missingRequired } from "@/lib/game-completeness";
 import { validateDownloadLinkMatchesVirusTotalGui } from "@/lib/virustotal-download-consistency";
 
 // PATCH - Review a game submission (approve/reject)
@@ -109,107 +111,22 @@ export async function PATCH(
       );
     }
 
-    // Update submission
-    await submissionsCollection.updateOne(
-      { _id: objectId },
-      {
-        $set: {
-          status: sanitizedStatus,
-          reviewedBy: session.user.id,
-          reviewedByName: session.user.name || "Unknown",
-          reviewedAt: new Date(),
-          reviewNotes: sanitizedReviewNotes || undefined,
-        },
-      }
-    );
-
-    // Audit log: game submission reviewed (approved or rejected)
-    const reviewerRole: UserRole = user.role;
-    const existingGame = await gamesCollection.findOne({
-      slug: submission.gameSlug,
-    });
-    const gameId =
-      existingGame?._id?.toString() ?? submission.gameId ?? submission.gameSlug ?? sanitizedId;
-    await createAuditLog({
-      gameId,
-      gameSlug: submission.gameSlug,
-      gameTitle: submission.gameTitle ?? "Game submission",
-      field: "gameSubmission",
-      oldValue: "pending",
-      newValue: sanitizedStatus,
-      changedBy: session.user.id,
-      changedByName: session.user.name || "Unknown",
-      changedByRole: reviewerRole,
-      correctionId: sanitizedId,
-      notes: sanitizedReviewNotes,
-      submittedBy: submission.submittedBy,
-      submittedByName: submission.submittedByName ?? "Unknown",
-    }).catch((error) => {
-      safeLog.error("Failed to create audit log for game submission:", error);
-    });
-
-    // If approved, mark other pending submissions for the same game as "superseded"
-    // This is a neutral status - it doesn't affect user stats (no rejected count increase)
-    // but also doesn't give credit (no approved count increase). It's fair to all parties.
+    // Validate before writing anything, so a refused approval changes nothing.
+    const updateData: Record<string, unknown> = {};
     if (sanitizedStatus === "approved") {
-      // Find other pending submissions for the same game
-      const otherPendingSubmissions = await submissionsCollection
-        .find({
-          gameSlug: submission.gameSlug,
-          status: "pending",
-          _id: { $ne: objectId },
-        })
-        .toArray();
-
-      // Mark them as superseded (neutral status - doesn't affect user stats)
-      if (otherPendingSubmissions.length > 0) {
-        const otherIds = otherPendingSubmissions.map((s) => s._id);
-        await submissionsCollection.updateMany(
-          { _id: { $in: otherIds } },
-          {
-            $set: {
-              status: "superseded",
-              reviewedBy: session.user.id,
-              reviewedByName: session.user.name || "Unknown",
-              reviewedAt: new Date(),
-              reviewNotes: `Automatically superseded because another submission for ${submission.gameTitle} was approved.`,
-            },
-          }
-        );
-        // Note: We intentionally do NOT increment rejectedCount for superseded submissions
-        // This is fair - the user isn't being punished, but they also don't get credit
-      }
-    }
-
-    // If approved, update user's approved count
-    if (sanitizedStatus === "approved") {
-      // Validate submittedBy is a valid ObjectId before using it
-      const submittedById = toObjectId(submission.submittedBy);
-      if (submittedById) {
-        await usersCollection.updateOne(
-          { _id: submittedById },
-          { $inc: { approvedCount: 1 } }
-        );
-      } else {
-        safeLog.warn(
-          `Invalid submittedBy for submission ${sanitizedId}: ${submission.submittedBy}`
-        );
-      }
-
       const proposedData =
         submission.proposedData && typeof submission.proposedData === "object"
           ? (submission.proposedData as Record<string, unknown>)
           : {};
-      const updateData: Record<string, unknown> = {
-        ...pickAllowedGameFields(proposedData),
-      };
+      Object.assign(updateData, pickAllowedGameFields(proposedData));
 
-      // Check if game has minimum required fields to be published
-      // Get existing game data
-      const existingGame = await gamesCollection.findOne({
+      const currentGame = await gamesCollection.findOne({
         slug: submission.gameSlug,
       });
-      const mergedData = { ...existingGame, ...updateData };
+      const mergedData: Record<string, unknown> = {
+        ...currentGame,
+        ...updateData,
+      };
 
       const vtConsistency = validateDownloadLinkMatchesVirusTotalGui(
         mergedData.downloadLink as string | undefined,
@@ -238,15 +155,119 @@ export async function PATCH(
         );
       }
 
-      const hasRequiredFields =
-        mergedData.title &&
-        mergedData.releaseDate &&
-        mergedData.developer &&
-        mergedData.publisher;
-
       // Set readyToPublish flag if game has minimum required fields
-      if (hasRequiredFields) {
+      if (missingRequired(mergedData).length === 0) {
         updateData.readyToPublish = true;
+      }
+    }
+
+    // Update submission. Matching on "pending" means a repeated or simultaneous
+    // review can't count the same submission twice.
+    const claimed = await submissionsCollection.updateOne(
+      { _id: objectId, status: "pending" },
+      {
+        $set: {
+          status: sanitizedStatus,
+          reviewedBy: session.user.id,
+          reviewedByName: session.user.name || "Unknown",
+          reviewedAt: new Date(),
+          reviewNotes: sanitizedReviewNotes || undefined,
+        },
+      }
+    );
+    if (claimed.matchedCount === 0) {
+      return NextResponse.json(
+        { error: "Submission has already been reviewed" },
+        { status: 409 }
+      );
+    }
+
+    // Audit log: game submission reviewed (approved or rejected)
+    const reviewerRole: UserRole = user.role;
+    const existingGame = await gamesCollection.findOne({
+      slug: submission.gameSlug,
+    });
+    const gameId =
+      existingGame?._id?.toString() ?? submission.gameId ?? submission.gameSlug ?? sanitizedId;
+    await createAuditLog({
+      gameId,
+      gameSlug: submission.gameSlug,
+      gameTitle: submission.gameTitle ?? "Game submission",
+      field: "gameSubmission",
+      oldValue: "pending",
+      newValue: sanitizedStatus,
+      changedBy: session.user.id,
+      changedByName: session.user.name || "Unknown",
+      changedByRole: reviewerRole,
+      correctionId: sanitizedId,
+      notes: sanitizedReviewNotes,
+      submittedBy: submission.submittedBy,
+      submittedByName: submission.submittedByName ?? "Unknown",
+    }).catch((error) => {
+      safeLog.error("Failed to create audit log for game submission:", error);
+    });
+
+    // If approved, take the fields it updated out of other pending submissions
+    // for this game. Whatever else they proposed stays in the queue. One with
+    // nothing left is "superseded", which counts neither for nor against anyone.
+    if (sanitizedStatus === "approved") {
+      const otherPendingSubmissions = await submissionsCollection
+        .find({
+          gameSlug: submission.gameSlug,
+          status: "pending",
+          _id: { $ne: objectId },
+        })
+        .toArray();
+
+      for (const other of otherPendingSubmissions) {
+        const { remaining, removed, hasRemaining } = removeApprovedFields(
+          other.proposedData ?? {},
+          updateData
+        );
+        if (removed.length === 0) continue;
+
+        await submissionsCollection.updateOne(
+          { _id: other._id, status: "pending" },
+          {
+            $set: hasRemaining
+              ? {
+                  proposedData: remaining,
+                  // Keep what was taken out, so no contribution is lost.
+                  supersededData: {
+                    ...other.supersededData,
+                    ...Object.fromEntries(
+                      removed.map((field) => [field, other.proposedData[field]])
+                    ),
+                  },
+                  supersededFields: [
+                    ...new Set([...(other.supersededFields ?? []), ...removed]),
+                  ],
+                }
+              : {
+                  status: "superseded",
+                  reviewedBy: session.user.id,
+                  reviewedByName: session.user.name || "Unknown",
+                  reviewedAt: new Date(),
+                  reviewNotes: `Automatically superseded because an approved submission for ${submission.gameTitle} already updated the same details.`,
+                },
+          }
+        );
+      }
+    }
+
+    // If approved, update user's approved count
+    if (sanitizedStatus === "approved") {
+      // Validate submittedBy is a valid ObjectId before using it
+      const submittedById = toObjectId(submission.submittedBy);
+      if (submittedById) {
+        await usersCollection.updateOne(
+          { _id: submittedById },
+          { $inc: { approvedCount: 1 } }
+        );
+      } else {
+        safeLog.warn(
+          `Invalid submittedBy for submission ${sanitizedId}: ${submission.submittedBy}`
+        );
       }
 
       if (Object.keys(updateData).length > 0) {

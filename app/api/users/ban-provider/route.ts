@@ -10,6 +10,9 @@ import {
   parseObjectIdParam,
   parseOAuthProvider,
 } from "@/lib/request-validation";
+import { getGFWLDatabase } from "@/lib/mongodb";
+import { toObjectId } from "@/lib/mongo-sanitize";
+import { ADMIN_ACCOUNT_ERROR, mayManageAccount } from "@/lib/developers";
 
 export async function POST(request: NextRequest) {
   try {
@@ -56,6 +59,30 @@ export async function POST(request: NextRequest) {
         return jsonError("Invalid user ID", 400);
       }
       sanitizedUserId = objectId.toString();
+    }
+
+    // Look the target up by both, so leaving out the user ID gets nowhere
+    const account = {
+      provider: parsedProvider,
+      providerAccountId: sanitizedProviderAccountId,
+    };
+    const targetId = toObjectId(sanitizedUserId ?? "");
+    const db = await getGFWLDatabase();
+    const targets = await db
+      .collection("users")
+      .find({
+        $or: [
+          {
+            "providerInfo.provider": account.provider,
+            "providerInfo.providerAccountId": account.providerAccountId,
+          },
+          account,
+          ...(targetId ? [{ _id: targetId }] : []),
+        ],
+      })
+      .toArray();
+    if (targets.some((t) => !mayManageAccount(session.user.email, t))) {
+      return jsonError(ADMIN_ACCOUNT_ERROR, 403);
     }
 
     await addBannedProvider({

@@ -29,7 +29,7 @@ export default function DashboardEmptyState({
         <button
           type="button"
           onClick={onClearFilters}
-          className="mt-4 inline-flex items-center justify-center px-4 py-2 rounded-lg border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] text-sm font-medium hover:border-[#107c10] transition-colors"
+          className="mt-4 inline-flex items-center justify-center px-4 py-2 rounded-lg border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] text-sm font-medium hover:border-link transition-colors"
         >
           {clearLabel}
         </button>

@@ -2,7 +2,11 @@
 
 import { useEffect, useRef } from "react";
 import { useToast } from "@/components/ui/toast-context";
-import { isSessionSigningOut, signOutDueToSessionEnd } from "@/lib/session-signout";
+import {
+  isSessionEndExpected,
+  isSessionSigningOut,
+  signOutDueToSessionEnd,
+} from "@/lib/session-signout";
 
 function isSessionDeadError(data: unknown): boolean {
   if (!data || typeof data !== "object") {
@@ -56,7 +60,7 @@ export function useApiInterceptor() {
             if (!isSessionDeadError(data)) {
               return;
             }
-            if (isSessionSigningOut()) {
+            if (isSessionSigningOut() || isSessionEndExpected()) {
               return;
             }
             hasLoggedOutRef.current = true;

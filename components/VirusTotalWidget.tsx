@@ -27,14 +27,14 @@ export default function VirusTotalWidget({
     return (
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] px-3 py-2 text-sm">
         <span className="inline-flex items-center gap-2 text-[rgb(var(--text-secondary))]">
-          <FaShieldAlt className="text-[#107c10] shrink-0" size={14} />
+          <FaShieldAlt className="text-link shrink-0" size={14} />
           Scanned with VirusTotal
         </span>
         <a
           href={vtUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 font-medium text-[#107c10] hover:underline focus:outline-none focus:ring-2 focus:ring-[#107c10]/40 rounded"
+          className="inline-flex items-center gap-1.5 font-medium text-link hover:underline focus:outline-none focus:ring-2 focus:ring-link/40 rounded"
           aria-label="View VirusTotal report (opens in new tab)"
         >
           View report
@@ -47,7 +47,7 @@ export default function VirusTotalWidget({
   return (
     <div className="bg-[rgb(var(--bg-card))] p-4 rounded-lg border border-[rgb(var(--border-color))]">
       <div className="flex items-center mb-3">
-        <FaShieldAlt className="text-[#107c10] mr-2" size={20} />
+        <FaShieldAlt className="text-link mr-2" size={20} />
         <h4 className="text-[rgb(var(--text-primary))] font-medium">
           VirusTotal Security Check
         </h4>
@@ -63,7 +63,7 @@ export default function VirusTotalWidget({
         href={vtUrl}
         target="_blank"
         rel="noopener noreferrer"
-        className="inline-flex items-center bg-[#107c10] hover:bg-[#0d6b0d] text-white px-4 py-2 rounded-md transition-colors text-sm focus:ring-2 focus:ring-[#107c10]/50 focus:outline-none"
+        className="inline-flex items-center bg-olive hover:bg-olive-hover text-white px-4 py-2 rounded-md transition-colors text-sm focus:ring-2 focus:ring-link/50 focus:outline-none"
         aria-label="View VirusTotal report (opens in new tab)"
       >
         View VirusTotal Report <FaExternalLinkAlt className="ml-2" size={14} />

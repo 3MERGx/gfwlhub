@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useState, useEffect, useMemo } from "react";
+import { useState, useMemo, useCallback } from "react";
 import {
   normalizeCoverImageUrl,
   shouldProxyImageUrl,
@@ -39,28 +39,20 @@ export default function GameImage({
   priority = false,
   fill = false,
 }: GameImageProps) {
-  const [imageError, setImageError] = useState(false);
-  const [imageLoaded, setImageLoaded] = useState(false);
+  // Remembered by address, so a new one gets its own chance to load
+  const [failedSrc, setFailedSrc] = useState<string>();
   const imageSrc = useImageSrc(src);
+  const handleError = () => setFailedSrc(imageSrc);
 
-  useEffect(() => {
-    setImageError(false);
-    setImageLoaded(false);
-  }, [imageSrc]);
+  // A server-rendered image can fail before React is listening for it
+  const checkEarlyFailure = useCallback(
+    (img: HTMLImageElement | null) => {
+      if (img?.complete && img.naturalWidth === 0) setFailedSrc(imageSrc);
+    },
+    [imageSrc]
+  );
 
-  useEffect(() => {
-    if (!imageSrc) return;
-
-    const timer = setTimeout(() => {
-      if (!imageLoaded) {
-        setImageError(true);
-      }
-    }, fill ? 15000 : 5000);
-
-    return () => clearTimeout(timer);
-  }, [imageSrc, imageLoaded, fill]);
-
-  if (imageError || !imageSrc) {
+  if (!imageSrc || failedSrc === imageSrc) {
     if (fill) {
       return (
         <div
@@ -117,33 +109,24 @@ export default function GameImage({
   const useNativeImg = isProxyUrl || isRemoteUrl;
   const objectFitClass = /\bobject-/.test(className) ? "" : "object-cover";
 
-  const handleError = () => {
-    setImageError(true);
-    setImageLoaded(false);
-  };
-
-  const handleLoad = () => {
-    setImageLoaded(true);
-    setImageError(false);
-  };
-
   if (useNativeImg) {
     if (fill) {
       return (
         <img
+          ref={checkEarlyFailure}
           src={imageSrc}
           alt={alt}
           className={`absolute inset-0 h-full w-full ${objectFitClass} ${className}`.trim()}
           loading={priority ? "eager" : "lazy"}
           referrerPolicy="no-referrer"
           onError={handleError}
-          onLoad={handleLoad}
         />
       );
     }
 
     return (
       <img
+        ref={checkEarlyFailure}
         src={imageSrc}
         alt={alt}
         width={width}
@@ -152,7 +135,6 @@ export default function GameImage({
         loading={priority ? "eager" : "lazy"}
         referrerPolicy="no-referrer"
         onError={handleError}
-        onLoad={handleLoad}
       />
     );
   }
@@ -167,7 +149,6 @@ export default function GameImage({
         priority={priority}
         sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
         onError={handleError}
-        onLoad={handleLoad}
       />
     );
   }
@@ -182,7 +163,6 @@ export default function GameImage({
       priority={priority}
       loading={priority ? undefined : "lazy"}
       onError={handleError}
-      onLoad={handleLoad}
     />
   );
 }

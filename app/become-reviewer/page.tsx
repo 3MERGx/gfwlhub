@@ -4,18 +4,17 @@ import { useState, useEffect } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import BackLink from "@/components/BackLink";
 import {
   FaTimesCircle,
   FaCheckCircle,
   FaClock,
-  FaArrowLeft,
   FaExclamationTriangle,
   FaChevronDown,
   FaChevronUp,
 } from "react-icons/fa";
 import { useToast } from "@/components/ui/toast-context";
 import { useCSRF } from "@/hooks/useCSRF";
-import { REVIEWER_APPLICATION_CONFIG } from "@/lib/reviewer-application-config";
 import { FaTimes } from "react-icons/fa";
 import { filterLanguages } from "@/lib/languages";
 import {
@@ -27,11 +26,16 @@ import { FaExternalLinkAlt } from "react-icons/fa";
 interface EligibilityDetails {
   eligible: boolean;
   accountAgeDays: number;
-  submissionsCount: number;
   approvedCount: number;
   rejectedCount: number;
   approvalRate: number;
   missingRequirements: string[];
+  requirements: {
+    accountAgeDays: number;
+    accepted: number;
+    approvalRate: number;
+  };
+  daysUntilReapply?: number;
 }
 
 interface ReviewerApplication {
@@ -78,10 +82,6 @@ export default function BecomeReviewerPage() {
     experience?: string;
     contributionExamples?: string;
   }>({});
-  const [reapplyInfo, setReapplyInfo] = useState<{
-    canReapply: boolean;
-    daysUntilReapply?: number;
-  } | null>(null);
   const [applicationHistory, setApplicationHistory] = useState<
     ReviewerApplication[]
   >([]);
@@ -98,7 +98,9 @@ export default function BecomeReviewerPage() {
     if (status === "authenticated" && session) {
       // Check if user is already a reviewer or admin
       if (session.user.role !== "user") {
-        router.push("/");
+        // OpenLIVE developers get told why below, so they aren't bounced home
+        if (session.user.role === "openlive") setIsLoading(false);
+        else router.push("/");
         return;
       }
 
@@ -129,27 +131,6 @@ export default function BecomeReviewerPage() {
       if (historyRes.ok) {
         const historyData = await historyRes.json();
         setApplicationHistory(historyData.history || []);
-        // Check reapply info from the most recent rejection
-        const lastRejected = historyData.history?.find(
-          (app: ReviewerApplication) => app.status === "rejected"
-        );
-        if (lastRejected && lastRejected.decisionAt) {
-          const daysSinceRejection =
-            (Date.now() - new Date(lastRejected.decisionAt).getTime()) /
-            (1000 * 60 * 60 * 24);
-          const cooldownDays =
-            REVIEWER_APPLICATION_CONFIG.REAPPLICATION_COOLDOWN_DAYS;
-          if (daysSinceRejection < cooldownDays) {
-            setReapplyInfo({
-              canReapply: false,
-              daysUntilReapply: Math.ceil(cooldownDays - daysSinceRejection),
-            });
-          } else {
-            setReapplyInfo({ canReapply: true });
-          }
-        } else {
-          setReapplyInfo({ canReapply: true });
-        }
       }
     } catch {
       showToast("Failed to load data", undefined, "error");
@@ -157,6 +138,8 @@ export default function BecomeReviewerPage() {
       setIsLoading(false);
     }
   };
+
+  const waitDays = eligibility?.daysUntilReapply;
 
   // Real-time validation
   useEffect(() => {
@@ -301,6 +284,24 @@ export default function BecomeReviewerPage() {
     );
   }
 
+  if (session?.user.role === "openlive") {
+    return (
+      <div className="min-h-screen bg-[rgb(var(--bg-primary))]">
+        <div className="max-w-4xl mx-auto px-4 py-8">
+          <h1 className="text-3xl font-bold text-[rgb(var(--text-primary))] mb-4">
+            Become a Reviewer
+          </h1>
+          <p className="text-[rgb(var(--text-secondary))] max-w-prose">
+            OpenLIVE developer accounts can&apos;t apply. An account holds one
+            role, so becoming a reviewer would remove your OpenLIVE access. If
+            you want to switch, ask an admin.
+          </p>
+          <BackLink className="mt-4" />
+        </div>
+      </div>
+    );
+  }
+
   if (!session || session.user.role !== "user") {
     return null;
   }
@@ -308,13 +309,7 @@ export default function BecomeReviewerPage() {
   return (
     <div className="min-h-screen bg-[rgb(var(--bg-primary))]">
       <div className="max-w-4xl mx-auto px-4 py-8">
-        <Link
-          href="/"
-          className="inline-flex items-center gap-2 text-[rgb(var(--text-secondary))] hover:text-[rgb(var(--text-primary))] mb-6 transition-colors"
-        >
-          <FaArrowLeft />
-          Back to Home
-        </Link>
+        <BackLink className="mb-6" />
 
         <h1 className="text-3xl font-bold text-[rgb(var(--text-primary))] mb-8">
           Become a Reviewer
@@ -347,7 +342,7 @@ export default function BecomeReviewerPage() {
               <h3 className="text-sm font-semibold text-[rgb(var(--text-primary))] mb-3">
                 Eligibility Requirements:
               </h3>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
                 <div>
                   <span className="text-[rgb(var(--text-secondary))]">
                     Account Age:{" "}
@@ -355,7 +350,7 @@ export default function BecomeReviewerPage() {
                   <strong
                     className={
                       eligibility.accountAgeDays >=
-                      REVIEWER_APPLICATION_CONFIG.MIN_ACCOUNT_AGE_DAYS
+                      eligibility.requirements.accountAgeDays
                         ? "text-green-500"
                         : "text-red-500"
                     }
@@ -364,26 +359,7 @@ export default function BecomeReviewerPage() {
                   </strong>
                   <span className="text-xs text-[rgb(var(--text-secondary))] block">
                     (Required:{" "}
-                    {REVIEWER_APPLICATION_CONFIG.MIN_ACCOUNT_AGE_DAYS} days)
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[rgb(var(--text-secondary))]">
-                    Corrections Submitted:{" "}
-                  </span>
-                  <strong
-                    className={
-                      eligibility.submissionsCount >=
-                      REVIEWER_APPLICATION_CONFIG.MIN_CORRECTIONS_SUBMITTED
-                        ? "text-green-500"
-                        : "text-red-500"
-                    }
-                  >
-                    {eligibility.submissionsCount}
-                  </strong>
-                  <span className="text-xs text-[rgb(var(--text-secondary))] block">
-                    (Required:{" "}
-                    {REVIEWER_APPLICATION_CONFIG.MIN_CORRECTIONS_SUBMITTED})
+                    {eligibility.requirements.accountAgeDays} days)
                   </span>
                 </div>
                 <div>
@@ -393,7 +369,7 @@ export default function BecomeReviewerPage() {
                   <strong
                     className={
                       eligibility.approvedCount >=
-                      REVIEWER_APPLICATION_CONFIG.MIN_CORRECTIONS_ACCEPTED
+                      eligibility.requirements.accepted
                         ? "text-green-500"
                         : "text-red-500"
                     }
@@ -402,7 +378,7 @@ export default function BecomeReviewerPage() {
                   </strong>
                   <span className="text-xs text-[rgb(var(--text-secondary))] block">
                     (Required:{" "}
-                    {REVIEWER_APPLICATION_CONFIG.MIN_CORRECTIONS_ACCEPTED})
+                    {eligibility.requirements.accepted})
                   </span>
                 </div>
                 <div>
@@ -420,7 +396,7 @@ export default function BecomeReviewerPage() {
                   <strong
                     className={
                       (eligibility.approvalRate ?? 0) >=
-                      REVIEWER_APPLICATION_CONFIG.MIN_APPROVAL_RATE
+                      eligibility.requirements.approvalRate
                         ? "text-green-500"
                         : "text-red-500"
                     }
@@ -434,9 +410,7 @@ export default function BecomeReviewerPage() {
                   </strong>
                   <span className="text-xs text-[rgb(var(--text-secondary))] block">
                     (Required:{" "}
-                    {Math.round(
-                      REVIEWER_APPLICATION_CONFIG.MIN_APPROVAL_RATE * 100
-                    )}
+                    {Math.round(eligibility.requirements.approvalRate * 100)}
                     %)
                   </span>
                 </div>
@@ -448,7 +422,7 @@ export default function BecomeReviewerPage() {
                 <div className="mt-4 flex gap-4">
                   <Link
                     href={`/profile/${session.user.id}`}
-                    className="text-sm text-[#107c10] hover:underline inline-flex items-center gap-1"
+                    className="text-sm text-link hover:underline inline-flex items-center gap-1"
                   >
                     View My Profile <FaExternalLinkAlt size={12} />
                   </Link>
@@ -542,8 +516,8 @@ export default function BecomeReviewerPage() {
 
         {/* Application Form */}
         {eligibility?.eligible &&
-          !application &&
-          reapplyInfo?.canReapply !== false && (
+          (!application || application.status === "rejected") &&
+          !waitDays && (
             <form onSubmit={handleSubmit} className="space-y-6">
               {/* Motivation (Required) */}
               <div>
@@ -562,7 +536,7 @@ export default function BecomeReviewerPage() {
                   className={`w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 border ${
                     validationErrors.motivation
                       ? "border-red-500 focus:ring-red-500"
-                      : "border-[rgb(var(--border-color))] focus:ring-[#107c10]"
+                      : "border-[rgb(var(--border-color))] focus:ring-link"
                   } focus:outline-none focus:ring-2`}
                   placeholder="Tell us about your motivation to become a reviewer..."
                   required
@@ -598,7 +572,7 @@ export default function BecomeReviewerPage() {
                   className={`w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 border ${
                     validationErrors.experience
                       ? "border-red-500 focus:ring-red-500"
-                      : "border-[rgb(var(--border-color))] focus:ring-[#107c10]"
+                      : "border-[rgb(var(--border-color))] focus:ring-link"
                   } focus:outline-none focus:ring-2`}
                   placeholder="e.g., years using it, hardware owned, games played, etc."
                   required
@@ -634,7 +608,7 @@ export default function BecomeReviewerPage() {
                   className={`w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 border ${
                     validationErrors.contributionExamples
                       ? "border-red-500 focus:ring-red-500"
-                      : "border-[rgb(var(--border-color))] focus:ring-[#107c10]"
+                      : "border-[rgb(var(--border-color))] focus:ring-link"
                   } focus:outline-none focus:ring-2`}
                   placeholder="Link to or mention 2–5 corrections you submitted that show your attention to detail..."
                   required
@@ -670,7 +644,7 @@ export default function BecomeReviewerPage() {
                   id="timeAvailability"
                   value={timeAvailability}
                   onChange={(e) => setTimeAvailability(e.target.value)}
-                  className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 border border-[rgb(var(--border-color))] focus:outline-none focus:ring-2 focus:ring-[#107c10]"
+                  className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 border border-[rgb(var(--border-color))] focus:outline-none focus:ring-2 focus:ring-link"
                   placeholder="e.g., 5-10 hours per week"
                   maxLength={500}
                 />
@@ -697,7 +671,7 @@ export default function BecomeReviewerPage() {
                     {languages.map((lang, idx) => (
                       <span
                         key={idx}
-                        className="inline-flex items-center gap-2 px-3 py-1 bg-[#107c10] text-white rounded-full text-sm"
+                        className="inline-flex items-center gap-2 px-3 py-1 bg-olive text-white rounded-full text-sm"
                       >
                         {lang}
                         <button
@@ -705,7 +679,7 @@ export default function BecomeReviewerPage() {
                           onClick={() => {
                             setLanguages(languages.filter((_, i) => i !== idx));
                           }}
-                          className="hover:bg-[#0d6b0d] rounded-full p-0.5 transition-colors"
+                          className="hover:bg-olive-hover rounded-full p-0.5 transition-colors"
                           aria-label={`Remove ${lang}`}
                         >
                           <FaTimes size={12} />
@@ -762,7 +736,7 @@ export default function BecomeReviewerPage() {
                       // Delay to allow click on suggestion
                       setTimeout(() => setShowLanguageSuggestions(false), 200);
                     }}
-                    className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 border border-[rgb(var(--border-color))] focus:outline-none focus:ring-2 focus:ring-[#107c10]"
+                    className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 border border-[rgb(var(--border-color))] focus:outline-none focus:ring-2 focus:ring-link"
                     placeholder="Type and press Enter or comma to add languages..."
                   />
 
@@ -828,7 +802,7 @@ export default function BecomeReviewerPage() {
                   value={priorExperience}
                   onChange={(e) => setPriorExperience(e.target.value)}
                   rows={3}
-                  className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 border border-[rgb(var(--border-color))] focus:outline-none focus:ring-2 focus:ring-[#107c10]"
+                  className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 border border-[rgb(var(--border-color))] focus:outline-none focus:ring-2 focus:ring-link"
                   placeholder="Describe your prior moderation or reviewer experience..."
                   maxLength={1000}
                 />
@@ -844,7 +818,7 @@ export default function BecomeReviewerPage() {
                   id="agreedToRules"
                   checked={agreedToRules}
                   onChange={(e) => setAgreedToRules(e.target.checked)}
-                  className="mt-1 w-4 h-4 text-[#107c10] bg-[rgb(var(--bg-card))] border-[rgb(var(--border-color))] rounded focus:ring-2 focus:ring-[#107c10]"
+                  className="mt-1 w-4 h-4 text-link bg-[rgb(var(--bg-card))] border-[rgb(var(--border-color))] rounded focus:ring-2 focus:ring-link"
                   required
                 />
                 <label
@@ -858,6 +832,7 @@ export default function BecomeReviewerPage() {
 
               <button
                 type="submit"
+                aria-busy={isSubmitting}
                 disabled={
                   isSubmitting ||
                   !motivation.trim() ||
@@ -865,7 +840,7 @@ export default function BecomeReviewerPage() {
                   !contributionExamples.trim() ||
                   !agreedToRules
                 }
-                className="w-full bg-[#107c10] hover:bg-[#0d6b0d] text-white font-semibold py-3 px-6 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                className="w-full bg-olive hover:bg-olive-hover text-white font-semibold py-3 px-6 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {isSubmitting ? "Submitting..." : "Submit Application"}
               </button>
@@ -923,7 +898,8 @@ export default function BecomeReviewerPage() {
                       )}
                     </button>
                     {isExpanded && (
-                      <div className="p-3 pt-0 border-t border-[rgb(var(--border-color))] space-y-3">
+                      <div className="animate-expand"><div>
+<div className="p-3 pt-0 border-t border-[rgb(var(--border-color))] space-y-3">
                         <div className="grid grid-cols-2 mt-4 gap-4 text-sm">
                           <div>
                             <span className="text-[rgb(var(--text-secondary))]">
@@ -1015,6 +991,7 @@ export default function BecomeReviewerPage() {
                           </div>
                         )}
                       </div>
+</div></div>
                     )}
                   </div>
                 );
@@ -1024,7 +1001,7 @@ export default function BecomeReviewerPage() {
         )}
 
         {/* Cooldown Message */}
-        {reapplyInfo && !reapplyInfo.canReapply && (
+        {waitDays && (
           <div className="mt-6 p-4 bg-yellow-500/10 border border-yellow-500/30 rounded-lg">
             <div className="flex items-center gap-3 mb-2">
               <FaClock className="text-yellow-500" size={20} />
@@ -1034,7 +1011,7 @@ export default function BecomeReviewerPage() {
             </div>
             <p className="text-sm text-[rgb(var(--text-secondary))]">
               You cannot submit a new application yet. Please wait{" "}
-              <strong>{reapplyInfo.daysUntilReapply} more day(s)</strong> before
+              <strong>{waitDays} more day(s)</strong> before
               you can re-apply.
             </p>
           </div>
@@ -1042,7 +1019,7 @@ export default function BecomeReviewerPage() {
 
         {eligibility?.eligible &&
           application?.status === "rejected" &&
-          reapplyInfo?.canReapply && (
+          !waitDays && (
             <div className="mt-6 p-4 bg-[rgb(var(--bg-card))] border border-[rgb(var(--border-color))] rounded-lg">
               <p className="text-sm text-[rgb(var(--text-secondary))]">
                 Your previous application was rejected. You can submit a new
