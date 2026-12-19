@@ -18,14 +18,15 @@ import { PUSHER_EVENTS } from "@/lib/pusher-client";
 import { safeLog } from "@/lib/security";
 import {
   OPENLIVE_FEATURES,
+  OPENLIVE_FEATURE_STATUSES,
   OPENLIVE_NOTE_MAX,
-  OPENLIVE_STATUSES,
+  OPENLIVE_OVERALL_STATUSES,
   OPENLIVE_STATUS_LABELS,
   emptyOpenLiveFeatures,
   type OpenLiveEntry,
   type OpenLiveFeature,
+  type OpenLiveFeatureStatus,
   type OpenLiveOverall,
-  type OpenLiveStatus,
 } from "@/lib/openlive-shared";
 
 interface GameRow {
@@ -36,7 +37,7 @@ interface GameRow {
 
 interface Draft {
   overall: OpenLiveOverall | "none";
-  features: Record<OpenLiveFeature, OpenLiveStatus>;
+  features: Record<OpenLiveFeature, OpenLiveFeatureStatus>;
   note: string;
 }
 
@@ -311,7 +312,7 @@ function OpenLiveManagePage() {
                               className={`${FIELD} mt-2 block sm:max-w-xs`}
                             >
                               <option value="none">Not on the board</option>
-                              {OPENLIVE_STATUSES.filter((s) => s !== "na").map((s) => (
+                              {OPENLIVE_OVERALL_STATUSES.map((s) => (
                                 <option key={s} value={s}>
                                   {OPENLIVE_STATUS_LABELS[s]}
                                 </option>
@@ -327,6 +328,7 @@ function OpenLiveManagePage() {
                             </p>
                           ) : (
                             <>
+                              {draft.overall !== "unsupported" && (
                               <fieldset>
                                 <legend className="mb-2 text-sm font-medium text-[rgb(var(--text-primary))]">
                                   Features
@@ -341,13 +343,13 @@ function OpenLiveManagePage() {
                                           change({
                                             features: {
                                               ...draft.features,
-                                              [key]: e.target.value as OpenLiveStatus,
+                                              [key]: e.target.value as OpenLiveFeatureStatus,
                                             },
                                           })
                                         }
                                         className={`${FIELD} mt-1`}
                                       >
-                                        {OPENLIVE_STATUSES.map((s) => (
+                                        {OPENLIVE_FEATURE_STATUSES.map((s) => (
                                           <option key={s} value={s}>
                                             {OPENLIVE_STATUS_LABELS[s]}
                                           </option>
@@ -357,6 +359,7 @@ function OpenLiveManagePage() {
                                   ))}
                                 </div>
                               </fieldset>
+                              )}
                               <label className="block text-sm text-[rgb(var(--text-secondary))]">
                                 Note shown on the game page (optional)
                                 <textarea

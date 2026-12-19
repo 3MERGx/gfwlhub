@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Game } from "@/data/games";
+import { Game, type SupportStatus } from "@/data/games";
 import { useToast } from "@/components/ui/toast-context";
 import { useSession } from "next-auth/react";
 import { safeLog } from "@/lib/security";
@@ -19,10 +19,9 @@ import DisabledGamePrompt from "@/app/games/[slug]/DisabledGamePrompt";
 import AddGameDetailsModal from "@/components/AddGameDetailsModal";
 import GameImage from "@/components/GameImage";
 import {
-  ActivationBadge,
-  StatusBadge,
   ACTIVATION_FILTERS,
   STATUS_FILTERS,
+  STATUS_LABELS,
 } from "@/components/GameBadges";
 import { GAMES_VIEW_KEY } from "@/components/BackToGames";
 import { usePusherChannel } from "@/hooks/usePusherChannel";
@@ -30,9 +29,19 @@ import { PUSHER_EVENTS } from "@/lib/pusher-client";
 import { useListMotion } from "@/hooks/useListMotion";
 
 const GAMES_PER_PAGE = 12;
-const GRID_CLASS = "grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-4 lg:grid-cols-4";
+const GRID_CLASS =
+  "grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-4 lg:grid-cols-4";
+// A thin outline and no fill, so the card sits on the page.
 const CARD_CLASS =
-  "group flex flex-col overflow-hidden rounded-lg border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card))] shadow-sm transition-shadow hover:border-link hover:shadow-md focus:outline-none focus:ring-2 focus:ring-link/40";
+  "group flex flex-col rounded-xl border border-[rgb(var(--border-color))] p-1.5 transition-colors hover:border-link focus:outline-none focus-visible:border-link focus-visible:ring-2 focus-visible:ring-link/40";
+const COVER_CLASS =
+  "relative aspect-[3/4] w-full overflow-hidden rounded-md bg-[rgb(var(--bg-card-alt))]";
+// Colour only on the dot, so the covers stay the loudest thing on the page.
+const STATUS_DOT: Record<SupportStatus, string> = {
+  supported: "bg-green-500",
+  testing: "bg-amber-400",
+  unsupported: "bg-red-500",
+};
 const PAGER_CLASS =
   "inline-flex items-center gap-1 rounded-md bg-olive px-3 py-2 text-sm text-white hover:bg-olive-hover disabled:cursor-not-allowed disabled:bg-[rgb(var(--bg-card-alt))] disabled:text-[rgb(var(--text-muted))]";
 
@@ -113,12 +122,13 @@ function LoadingGames() {
             {Array.from({ length: 8 }, (_, i) => (
               <div
                 key={i}
-                className="overflow-hidden rounded-lg border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card))]"
+                className="rounded-xl border border-[rgb(var(--border-color))] p-1.5"
               >
-                <div className={`aspect-[3/4] ${block}`} />
-                <div className="space-y-2 p-3 md:p-4">
+                <div className={`aspect-[3/4] rounded-md ${block}`} />
+                <div className="space-y-2 px-1 pb-1 pt-2.5">
                   <div className={`h-4 w-3/4 rounded ${block}`} />
-                  <div className={`h-5 w-1/2 rounded ${block}`} />
+                  <div className={`h-4 w-1/3 rounded ${block}`} />
+                  <div className={`h-3 w-1/2 rounded ${block}`} />
                 </div>
               </div>
             ))}
@@ -435,7 +445,7 @@ function SupportedGamesContent() {
               const enabled = !!game.featureEnabled;
               const cardInner = (
                 <>
-                  <div className="relative aspect-[3/4] w-full overflow-hidden bg-[rgb(var(--bg-card-alt))]">
+                  <div className={COVER_CLASS}>
                     <GameImage
                       src={game.imageUrl}
                       alt={`${game.title} cover art`}
@@ -443,19 +453,25 @@ function SupportedGamesContent() {
                       className="object-cover"
                     />
                   </div>
-                  <div className="flex flex-1 flex-col gap-2 p-3 md:p-4">
-                    <h2 className="text-sm md:text-base font-semibold text-[rgb(var(--text-primary))] line-clamp-2 group-hover:text-link">
+                  <div className="flex flex-1 flex-col gap-1.5 px-1 pb-1 pt-2.5">
+                    <h2 className="text-sm md:text-base font-semibold text-[rgb(var(--text-primary))] line-clamp-2 min-h-[2lh] group-hover:text-link">
                       {game.title}
                     </h2>
-                    <div className="mt-auto flex flex-wrap gap-1.5">
-                      <ActivationBadge type={game.activationType} />
-                      <StatusBadge status={game.status} />
+                    <p className="mt-auto flex flex-wrap items-center justify-between gap-x-3 text-xs text-[rgb(var(--text-secondary))]">
+                      <span>{game.activationType}</span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span
+                          className={`h-2 w-2 rounded-full ${STATUS_DOT[game.status]}`}
+                          aria-hidden
+                        />
+                        {STATUS_LABELS[game.status]}
+                      </span>
                       {!enabled && (
-                        <span className="text-xs font-medium text-amber-600 dark:text-amber-400 self-center">
+                        <span className="font-medium text-amber-600 dark:text-amber-400">
                           Help Needed
                         </span>
                       )}
-                    </div>
+                    </p>
                   </div>
                 </>
               );

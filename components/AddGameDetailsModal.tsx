@@ -7,6 +7,7 @@ import { FaTimes, FaPlus, FaTrash } from "react-icons/fa";
 import { Game } from "@/data/games";
 import UrlSafetyIndicator from "@/components/UrlSafetyIndicator";
 import CoverImagePreview from "@/components/CoverImagePreview";
+import ListField from "@/components/ListField";
 import { getUrlValidationError } from "@/lib/url-validation";
 import { formatReleaseDate, toDateInputValue } from "@/lib/release-date";
 import { safeLog } from "@/lib/security";
@@ -83,8 +84,8 @@ export default function AddGameDetailsModal({
     submitterNotes: "",
   });
   const [initialData] = useState(() => formData);
-  const changed = (key: string) =>
-    JSON.stringify(formData[key as keyof typeof formData]) !==
+  const changed = (key: string, data: typeof formData = formData) =>
+    JSON.stringify(data[key as keyof typeof formData]) !==
     JSON.stringify(initialData[key as keyof typeof formData]);
   // null until the page address is typed, so it follows the title.
   const [slugInput, setSlugInput] = useState<string | null>(null);
@@ -103,7 +104,7 @@ export default function AddGameDetailsModal({
   const [currentPlatform, setCurrentPlatform] = useState("");
 
   const isDirty =
-    Object.keys(formData).some(changed) ||
+    Object.keys(formData).some((key) => changed(key)) ||
     slugInput !== null ||
     [currentInstruction, currentIssue, currentTip, currentGenre, currentPlatform].some(
       (value) => value.trim()
@@ -182,9 +183,8 @@ export default function AddGameDetailsModal({
   };
 
   // Validate all URLs before submission
-  const validateUrls = (): boolean => {
+  const validateUrls = (): string | undefined => {
     const errors: Record<string, string> = {};
-    let hasErrors = false;
 
     const urlFields = [
       { key: "imageUrl", value: formData.imageUrl, label: "Image URL" },
@@ -237,26 +237,22 @@ export default function AddGameDetailsModal({
       if (value && changed(key) && !(key === "imageUrl" && isSitePath(value))) {
         if (!isValidUrl(value)) {
           errors[key] = `${label} must be a valid URL`;
-          hasErrors = true;
         } else {
           // Check domain-specific validation
           const domainError = getUrlValidationError(key, value);
           if (domainError) {
             errors[key] = domainError;
-            hasErrors = true;
           } else {
             // Check blacklist (NSFW, unsafe domains, URL shorteners)
             const blacklistCheck = checkUrlBlacklist(value);
             if (blacklistCheck.isBlocked) {
               errors[key] = blacklistCheck.reason || "This URL is not allowed";
-              hasErrors = true;
             } else {
               // For non-download fields, check if URL is a direct download link
               if (key !== "downloadLink" && key !== "communityAlternativeDownloadLink") {
                 const downloadCheck = isDirectDownloadLink(value);
                 if (downloadCheck.isDirectDownload) {
                   errors[key] = downloadCheck.reason || "Direct download links are not allowed in this field";
-                  hasErrors = true;
                 }
               }
             }
@@ -266,16 +262,22 @@ export default function AddGameDetailsModal({
     });
 
     setUrlErrors(errors);
-    return !hasErrors;
+    // The first one in the order the fields appear
+    return Object.keys(errors)[0];
   };
+
+  const clearUrlError = (key: string) =>
+    setUrlErrors((current) => {
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
 
   // Helper to handle URL field changes with validation
   const handleUrlChange = (key: string, value: string) => {
     setFormData({ ...formData, [key]: value });
     // Clear error when user types
-    if (urlErrors[key]) {
-      setUrlErrors({ ...urlErrors, [key]: "" });
-    }
+    if (urlErrors[key]) clearUrlError(key);
   };
 
   // Helper to validate URL on blur
@@ -326,61 +328,76 @@ export default function AddGameDetailsModal({
     }
   };
 
-  const handleAddItem = (
-    field:
-      | "instructions"
-      | "knownIssues"
-      | "communityTips"
-      | "genres"
-      | "platforms",
-    value: string,
-    setter: (val: string) => void
-  ) => {
-    if (value.trim()) {
-      setFormData({
-        ...formData,
-        [field]: [...(formData[field] as string[]), value.trim()],
-      });
-      setter("");
-    }
-  };
-
-  const handleRemoveItem = (
-    field:
-      | "instructions"
-      | "knownIssues"
-      | "communityTips"
-      | "genres"
-      | "platforms",
-    index: number
-  ) => {
+  const addGenre = () => {
+    if (!currentGenre.trim()) return;
     setFormData({
       ...formData,
-      [field]: (formData[field] as string[]).filter((_, i) => i !== index),
+      genres: [...formData.genres, currentGenre.trim()],
     });
+    setCurrentGenre("");
+  };
+  const addPlatform = () => {
+    if (!currentPlatform.trim()) return;
+    setFormData({
+      ...formData,
+      platforms: [...formData.platforms, currentPlatform.trim()],
+    });
+    setCurrentPlatform("");
   };
 
   const slug = slugInput ?? slugify(formData.title);
 
-  const saveDirectly = async () => {
+  /** The form as it should be saved, including text not yet added to a list. */
+  const withPending = () => {
+    const data = { ...formData };
+    const lists = [
+      ["instructions", currentInstruction],
+      ["knownIssues", currentIssue],
+      ["communityTips", currentTip],
+      ["genres", currentGenre],
+      ["platforms", currentPlatform],
+    ] as const;
+    for (const [key, typed] of lists) {
+      const items = typed.trim() ? [...data[key], typed] : data[key];
+      // An untouched list is left exactly as it was saved.
+      if (JSON.stringify(items) !== JSON.stringify(initialData[key])) {
+        data[key] = items.map((item) => item.trim()).filter(Boolean);
+      }
+    }
+    return data;
+  };
+
+  /** Bring the problem into view; the form is long. */
+  const revealField = (key?: string) => {
+    const field = key ? document.getElementById(`game-${key}`) : null;
+    if (!field) {
+      dialogRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    field.focus({ preventScroll: true });
+    field.scrollIntoView({ block: "center", behavior: "smooth" });
+  };
+
+  const saveDirectly = async (data: typeof formData) => {
     if (!csrfToken) {
       showToast("Security token not ready. Please wait...", 3000, "error");
       return;
     }
 
-    const fields: Record<string, unknown> = { ...formData };
+    const fields: Record<string, unknown> = { ...data };
     delete fields.submitterNotes;
 
     let body: Record<string, unknown>;
     if (mode === "add") {
-      if (!formData.title.trim() || !slugify(slug)) {
+      if (!data.title.trim() || !slugify(slug)) {
         setError("Give the game a title and a page address.");
+        revealField(data.title.trim() ? "slug" : "title");
         return;
       }
       body = { ...fields, slug: slugify(slug) };
     } else {
       const changes = Object.fromEntries(
-        Object.entries(fields).filter(([key]) => changed(key))
+        Object.entries(fields).filter(([key]) => changed(key, data))
       );
       if (Object.keys(changes).length === 0) {
         onClose();
@@ -439,35 +456,41 @@ export default function AddGameDetailsModal({
     // Clear previous errors
     setError("");
 
+    // Shown in the lists too, so the form matches what is sent
+    const data = withPending();
+    setFormData(data);
+    setCurrentInstruction("");
+    setCurrentIssue("");
+    setCurrentTip("");
+    setCurrentGenre("");
+    setCurrentPlatform("");
+
     // DMCA Protection: Prevent download links if game is still being sold
     if (
-      formData.downloadLink &&
-      ["downloadLink", "remasteredName", "purchaseLink"].some(changed)
+      data.downloadLink &&
+      ["downloadLink", "remasteredName", "purchaseLink"].some((key) =>
+        changed(key, data)
+      ) &&
+      (data.remasteredName || data.purchaseLink)
     ) {
-      if (formData.remasteredName) {
-        setError(
-          "Download links cannot be added for games with available remasters. This helps protect against DMCA issues. Please remove the remastered name or the download link."
-        );
-        setIsSubmitting(false);
-        return;
-      }
-      if (formData.purchaseLink) {
-        setError(
-          "Download links cannot be added when a purchase link exists. This helps protect against DMCA issues. Please remove the purchase link or the download link."
-        );
-        setIsSubmitting(false);
-        return;
-      }
+      setError(
+        data.remasteredName
+          ? "Download links cannot be added for games with available remasters. This helps protect against DMCA issues. Please remove the remastered name or the download link."
+          : "Download links cannot be added when a purchase link exists. This helps protect against DMCA issues. Please remove the purchase link or the download link."
+      );
+      revealField("downloadLink");
+      return;
     }
 
     // Validate URLs before submission
-    if (!validateUrls()) {
-      setIsSubmitting(false);
+    const invalid = validateUrls();
+    if (invalid) {
+      revealField(invalid);
       return;
     }
 
     if (mode !== "suggest") {
-      await saveDirectly();
+      await saveDirectly(data);
       return;
     }
 
@@ -477,7 +500,7 @@ export default function AddGameDetailsModal({
       // Format release date if date picker was used
       const formattedReleaseDate = datePickerValue
         ? formatReleaseDate(datePickerValue)
-        : formData.releaseDate || undefined;
+        : data.releaseDate || undefined;
 
       if (!csrfToken) {
         showToast("Security token not ready. Please wait...", 3000, "error");
@@ -497,51 +520,51 @@ export default function AddGameDetailsModal({
           submittedBy: userId,
           submittedByName: userName,
           proposedData: {
-            title: formData.title || undefined,
-            description: formData.description || undefined,
+            title: data.title || undefined,
+            description: data.description || undefined,
             releaseDate: formattedReleaseDate,
-            developer: formData.developer || undefined,
-            publisher: formData.publisher || undefined,
-            genres: formData.genres.length > 0 ? formData.genres : undefined,
+            developer: data.developer || undefined,
+            publisher: data.publisher || undefined,
+            genres: data.genres.length > 0 ? data.genres : undefined,
             platforms:
-              formData.platforms.length > 0 ? formData.platforms : undefined,
-            activationType: formData.activationType || undefined,
-            status: formData.status || undefined,
-            imageUrl: formData.imageUrl || undefined,
-            discordLink: formData.discordLink || undefined,
-            redditLink: formData.redditLink || undefined,
-            wikiLink: formData.wikiLink || undefined,
-            steamDBLink: formData.steamDBLink || undefined,
-            downloadLink: formData.downloadLink || undefined,
-            purchaseLink: formData.purchaseLink || undefined,
-            gogDreamlistLink: formData.gogDreamlistLink || undefined,
-            virusTotalUrl: formData.virusTotalUrl || undefined,
+              data.platforms.length > 0 ? data.platforms : undefined,
+            activationType: data.activationType || undefined,
+            status: data.status || undefined,
+            imageUrl: data.imageUrl || undefined,
+            discordLink: data.discordLink || undefined,
+            redditLink: data.redditLink || undefined,
+            wikiLink: data.wikiLink || undefined,
+            steamDBLink: data.steamDBLink || undefined,
+            downloadLink: data.downloadLink || undefined,
+            purchaseLink: data.purchaseLink || undefined,
+            gogDreamlistLink: data.gogDreamlistLink || undefined,
+            virusTotalUrl: data.virusTotalUrl || undefined,
             instructions:
-              formData.instructions.length > 0
-                ? formData.instructions
+              data.instructions.length > 0
+                ? data.instructions
                 : undefined,
             knownIssues:
-              formData.knownIssues.length > 0
-                ? formData.knownIssues
+              data.knownIssues.length > 0
+                ? data.knownIssues
                 : undefined,
             communityTips:
-              formData.communityTips.length > 0
-                ? formData.communityTips
+              data.communityTips.length > 0
+                ? data.communityTips
                 : undefined,
-            activationNotes: formData.activationNotes || undefined,
-            additionalDRM: formData.additionalDRM || undefined,
-            playabilityStatus: formData.playabilityStatus || undefined,
-            isUnplayable: formData.isUnplayable || undefined,
+            activationNotes: data.activationNotes || undefined,
+            additionalDRM: data.additionalDRM || undefined,
+            playabilityStatus: data.playabilityStatus || undefined,
+            isUnplayable: data.isUnplayable || undefined,
             communityAlternativeName:
-              formData.communityAlternativeName || undefined,
+              data.communityAlternativeName || undefined,
             communityAlternativeUrl:
-              formData.communityAlternativeUrl || undefined,
+              data.communityAlternativeUrl || undefined,
             communityAlternativeDownloadLink:
-              formData.communityAlternativeDownloadLink || undefined,
-            remasteredName: formData.remasteredName || undefined,
-            remasteredPlatform: formData.remasteredPlatform || undefined,
+              data.communityAlternativeDownloadLink || undefined,
+            remasteredName: data.remasteredName || undefined,
+            remasteredPlatform: data.remasteredPlatform || undefined,
           },
-          submitterNotes: formData.submitterNotes || undefined,
+          submitterNotes: data.submitterNotes || undefined,
         }),
       });
 
@@ -579,7 +602,7 @@ export default function AddGameDetailsModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="game-form-title"
-        className="bg-[rgb(var(--bg-card))] rounded-lg max-w-4xl w-full max-h-[90vh] overflow-y-auto border border-[rgb(var(--border-color))] my-8"
+        className="bg-[rgb(var(--bg-card))] rounded-lg max-w-4xl w-full max-h-[90vh] overflow-y-auto scroll-pt-28 scroll-pb-24 border border-[rgb(var(--border-color))] my-8"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -656,10 +679,11 @@ export default function AddGameDetailsModal({
             </h3>
 
             <div>
-              <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+              <label htmlFor="game-title" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
                 Title
               </label>
               <input
+                id="game-title"
                 type="text"
                 value={formData.title}
                 onChange={(e) =>
@@ -696,10 +720,11 @@ export default function AddGameDetailsModal({
             )}
 
             <div>
-              <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+              <label htmlFor="game-description" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
                 Description
               </label>
               <textarea
+                id="game-description"
                 value={formData.description}
                 onChange={(e) =>
                   setFormData({ ...formData, description: e.target.value })
@@ -711,79 +736,83 @@ export default function AddGameDetailsModal({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
-                  Release Date
-                </label>
-                <input
-                  type="date"
-                  value={datePickerValue}
-                  onChange={(e) => {
-                    setDatePickerValue(e.target.value);
-                    if (e.target.value) {
-                      setFormData({
-                        ...formData,
-                        releaseDate: formatReleaseDate(e.target.value),
-                      });
-                    } else {
-                      setFormData({ ...formData, releaseDate: "" });
+              <div className="space-y-4">
+                <div>
+                  <label htmlFor="game-releaseDate" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+                    Release Date
+                  </label>
+                  <input
+                    id="game-releaseDate"
+                    type="date"
+                    value={datePickerValue}
+                    onChange={(e) => {
+                      setDatePickerValue(e.target.value);
+                      if (e.target.value) {
+                        setFormData({
+                          ...formData,
+                          releaseDate: formatReleaseDate(e.target.value),
+                        });
+                      } else {
+                        setFormData({ ...formData, releaseDate: "" });
+                      }
+                    }}
+                    className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link"
+                    min="1900-01-01"
+                    max={new Date().toISOString().split("T")[0]}
+                  />
+                  {formData.releaseDate && (
+                    <p className="text-xs text-[rgb(var(--text-secondary))] mt-1">
+                      Selected: {formData.releaseDate}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label htmlFor="game-developer" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+                    Developer
+                  </label>
+                  <input
+                    id="game-developer"
+                    type="text"
+                    value={formData.developer}
+                    onChange={(e) =>
+                      setFormData({ ...formData, developer: e.target.value })
                     }
-                  }}
-                  className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link"
-                  min="1900-01-01"
-                  max={new Date().toISOString().split("T")[0]}
-                />
-                {formData.releaseDate && (
-                  <p className="text-xs text-[rgb(var(--text-secondary))] mt-1">
-                    Selected: {formData.releaseDate}
-                  </p>
-                )}
+                    className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link border border-[rgb(var(--border-color))]"
+                    placeholder="Developer name"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="game-publisher" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+                    Publisher
+                  </label>
+                  <input
+                    id="game-publisher"
+                    type="text"
+                    value={formData.publisher}
+                    onChange={(e) =>
+                      setFormData({ ...formData, publisher: e.target.value })
+                    }
+                    className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link border border-[rgb(var(--border-color))]"
+                    placeholder="Publisher name"
+                  />
+                </div>
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
-                  Developer
-                </label>
-                <input
-                  type="text"
-                  value={formData.developer}
-                  onChange={(e) =>
-                    setFormData({ ...formData, developer: e.target.value })
-                  }
-                  className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link border border-[rgb(var(--border-color))]"
-                  placeholder="Developer name"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
-                  Publisher
-                </label>
-                <input
-                  type="text"
-                  value={formData.publisher}
-                  onChange={(e) =>
-                    setFormData({ ...formData, publisher: e.target.value })
-                  }
-                  className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link border border-[rgb(var(--border-color))]"
-                  placeholder="Publisher name"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+                <label htmlFor="game-imageUrl" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
                   Image URL
                 </label>
                 <input
+                  id="game-imageUrl"
                   type="text"
                   inputMode="url"
                   value={formData.imageUrl}
                   onChange={(e) => {
                     setFormData({ ...formData, imageUrl: e.target.value });
                     // Clear error when user types
-                    if (urlErrors.imageUrl) {
-                      setUrlErrors({ ...urlErrors, imageUrl: "" });
-                    }
+                    if (urlErrors.imageUrl) clearUrlError("imageUrl");
                   }}
                   onBlur={() => {
                     if (
@@ -817,24 +846,25 @@ export default function AddGameDetailsModal({
                     className="mt-1"
                   />
                 )}
-                <CoverImagePreview url={formData.imageUrl} />
+                <CoverImagePreview url={formData.imageUrl} showEmpty />
               </div>
             </div>
 
             {/* Genres */}
             <div>
-              <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+              <label htmlFor="game-genres" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
                 Genres
               </label>
               <div className="flex gap-2 mb-2">
                 <input
                   type="text"
+                  id="game-genres"
                   value={currentGenre}
                   onChange={(e) => setCurrentGenre(e.target.value)}
-                  onKeyPress={(e) => {
+                  onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
-                      handleAddItem("genres", currentGenre, setCurrentGenre);
+                      addGenre();
                     }
                   }}
                   className="flex-1 min-w-0 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link"
@@ -842,8 +872,9 @@ export default function AddGameDetailsModal({
                 />
                 <button
                   type="button"
+                  aria-label="Add genre"
                   onClick={() =>
-                    handleAddItem("genres", currentGenre, setCurrentGenre)
+                    addGenre()
                   }
                   className="bg-olive hover:bg-olive-hover text-white px-4 py-2 rounded-lg transition-colors"
                 >
@@ -862,7 +893,12 @@ export default function AddGameDetailsModal({
                       </span>
                       <button
                         type="button"
-                        onClick={() => handleRemoveItem("genres", index)}
+                        onClick={() =>
+                          setFormData({
+                            ...formData,
+                            genres: formData.genres.filter((_, i) => i !== index),
+                          })
+                        }
                         className="text-red-400 hover:text-red-300 transition-colors flex-shrink-0"
                         aria-label={`Remove ${genre}`}
                       >
@@ -876,22 +912,19 @@ export default function AddGameDetailsModal({
 
             {/* Platforms */}
             <div>
-              <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+              <label htmlFor="game-platforms" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
                 Platforms
               </label>
               <div className="flex gap-2 mb-2">
                 <input
                   type="text"
+                  id="game-platforms"
                   value={currentPlatform}
                   onChange={(e) => setCurrentPlatform(e.target.value)}
-                  onKeyPress={(e) => {
+                  onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
-                      handleAddItem(
-                        "platforms",
-                        currentPlatform,
-                        setCurrentPlatform
-                      );
+                      addPlatform();
                     }
                   }}
                   className="flex-1 min-w-0 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link"
@@ -899,12 +932,9 @@ export default function AddGameDetailsModal({
                 />
                 <button
                   type="button"
+                  aria-label="Add platform"
                   onClick={() =>
-                    handleAddItem(
-                      "platforms",
-                      currentPlatform,
-                      setCurrentPlatform
-                    )
+                    addPlatform()
                   }
                   className="bg-olive hover:bg-olive-hover text-white px-4 py-2 rounded-lg transition-colors"
                 >
@@ -923,7 +953,12 @@ export default function AddGameDetailsModal({
                       </span>
                       <button
                         type="button"
-                        onClick={() => handleRemoveItem("platforms", index)}
+                        onClick={() =>
+                          setFormData({
+                            ...formData,
+                            platforms: formData.platforms.filter((_, i) => i !== index),
+                          })
+                        }
                         className="text-red-400 hover:text-red-300 transition-colors flex-shrink-0"
                         aria-label={`Remove ${platform}`}
                       >
@@ -937,10 +972,11 @@ export default function AddGameDetailsModal({
 
             {/* Additional DRM */}
             <div>
-              <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+              <label htmlFor="game-additionalDRM" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
                 Additional DRM
               </label>
               <select
+                id="game-additionalDRM"
                 value={
                   formData.additionalDRM &&
                   ![
@@ -1003,6 +1039,7 @@ export default function AddGameDetailsModal({
                       });
                     }}
                     placeholder="Enter custom DRM..."
+                    aria-label="Custom DRM"
                     className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 mt-2 focus:outline-none focus:ring-2 focus:ring-link"
                   />
                 )}
@@ -1010,10 +1047,11 @@ export default function AddGameDetailsModal({
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+                <label htmlFor="game-activationType" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
                   Activation Type
                 </label>
                 <select
+                  id="game-activationType"
                   value={formData.activationType}
                   onChange={(e) =>
                     setFormData({
@@ -1033,10 +1071,11 @@ export default function AddGameDetailsModal({
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+                <label htmlFor="game-status" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
                   Support Status
                 </label>
                 <select
+                  id="game-status"
                   value={formData.status}
                   onChange={(e) =>
                     setFormData({
@@ -1057,10 +1096,11 @@ export default function AddGameDetailsModal({
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+              <label htmlFor="game-activationNotes" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
                 Activation Notes
               </label>
               <textarea
+                id="game-activationNotes"
                 value={formData.activationNotes}
                 onChange={(e) =>
                   setFormData({
@@ -1083,10 +1123,11 @@ export default function AddGameDetailsModal({
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+                <label htmlFor="game-discordLink" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
                   Discord Link
                 </label>
                 <input
+                  id="game-discordLink"
                   type="url"
                   value={formData.discordLink}
                   onChange={(e) =>
@@ -1108,10 +1149,11 @@ export default function AddGameDetailsModal({
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+                <label htmlFor="game-redditLink" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
                   Reddit Link
                 </label>
                 <input
+                  id="game-redditLink"
                   type="url"
                   value={formData.redditLink}
                   onChange={(e) =>
@@ -1133,10 +1175,11 @@ export default function AddGameDetailsModal({
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+                <label htmlFor="game-wikiLink" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
                   Wiki Link
                 </label>
                 <input
+                  id="game-wikiLink"
                   type="url"
                   value={formData.wikiLink}
                   onChange={(e) => handleUrlChange("wikiLink", e.target.value)}
@@ -1156,10 +1199,11 @@ export default function AddGameDetailsModal({
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+                <label htmlFor="game-steamDBLink" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
                   SteamDB Link
                 </label>
                 <input
+                  id="game-steamDBLink"
                   type="url"
                   value={formData.steamDBLink}
                   onChange={(e) =>
@@ -1181,10 +1225,11 @@ export default function AddGameDetailsModal({
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+                <label htmlFor="game-downloadLink" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
                   Download Link
                 </label>
                 <input
+                  id="game-downloadLink"
                   type="url"
                   value={formData.downloadLink}
                   onChange={(e) =>
@@ -1223,6 +1268,9 @@ export default function AddGameDetailsModal({
                     {urlErrors.downloadLink}
                   </p>
                 )}
+                {error.startsWith("Download links") && (
+                  <p className="text-xs text-red-400 mt-1">{error}</p>
+                )}
                 {formData.downloadLink && (
                   <UrlSafetyIndicator
                     url={formData.downloadLink}
@@ -1232,10 +1280,11 @@ export default function AddGameDetailsModal({
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+                <label htmlFor="game-purchaseLink" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
                   Purchase Link
                 </label>
                 <input
+                  id="game-purchaseLink"
                   type="url"
                   value={formData.purchaseLink}
                   onChange={(e) =>
@@ -1267,10 +1316,11 @@ export default function AddGameDetailsModal({
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+                <label htmlFor="game-gogDreamlistLink" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
                   GOG Dreamlist Link
                 </label>
                 <input
+                  id="game-gogDreamlistLink"
                   type="url"
                   value={formData.gogDreamlistLink}
                   onChange={(e) =>
@@ -1296,10 +1346,11 @@ export default function AddGameDetailsModal({
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+                <label htmlFor="game-virusTotalUrl" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
                   VirusTotal URL
                 </label>
                 <input
+                  id="game-virusTotalUrl"
                   type="url"
                   value={formData.virusTotalUrl}
                   onChange={(e) =>
@@ -1332,186 +1383,54 @@ export default function AddGameDetailsModal({
               Additional Details
             </h3>
 
-            {/* Instructions */}
-            <div>
-              <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
-                Installation Instructions
-              </label>
-              <div className="flex gap-2 mb-2">
-                <input
-                  type="text"
-                  value={currentInstruction}
-                  onChange={(e) => setCurrentInstruction(e.target.value)}
-                  onKeyPress={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      handleAddItem(
-                        "instructions",
-                        currentInstruction,
-                        setCurrentInstruction
-                      );
-                    }
-                  }}
-                  className="flex-1 min-w-0 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link"
-                  placeholder="Add an instruction step"
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleAddItem(
-                      "instructions",
-                      currentInstruction,
-                      setCurrentInstruction
-                    )
-                  }
-                  className="bg-olive hover:bg-olive-hover text-white px-4 py-2 rounded-lg transition-colors"
-                >
-                  <FaPlus />
-                </button>
-              </div>
-              {formData.instructions.length > 0 && (
-                <ul className="space-y-2">
-                  {formData.instructions.map((instruction, index) => (
-                    <li
-                      key={index}
-                      className="bg-[rgb(var(--bg-card-alt))] rounded-lg px-4 py-2 flex items-center justify-between"
-                    >
-                      <span className="text-[rgb(var(--text-primary))] text-sm">
-                        {index + 1}. {instruction}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveItem("instructions", index)}
-                        className="text-red-400 hover:text-red-300 transition-colors"
-                      >
-                        <FaTrash size={14} />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
+            <ListField
+              id="game-instructions"
+              label="Installation Instructions"
+              itemName="step"
+              placeholder="Add an instruction step"
+              items={formData.instructions}
+              onChange={(instructions) => setFormData({ ...formData, instructions })}
+              pending={currentInstruction}
+              onPendingChange={setCurrentInstruction}
+              numbered
+            />
 
-            {/* Known Issues */}
-            <div>
-              <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
-                Known Issues
-              </label>
-              <div className="flex gap-2 mb-2">
-                <input
-                  type="text"
-                  value={currentIssue}
-                  onChange={(e) => setCurrentIssue(e.target.value)}
-                  onKeyPress={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      handleAddItem(
-                        "knownIssues",
-                        currentIssue,
-                        setCurrentIssue
-                      );
-                    }
-                  }}
-                  className="flex-1 min-w-0 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link"
-                  placeholder="Add a known issue"
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleAddItem("knownIssues", currentIssue, setCurrentIssue)
-                  }
-                  className="bg-olive hover:bg-olive-hover text-white px-4 py-2 rounded-lg transition-colors"
-                >
-                  <FaPlus />
-                </button>
-              </div>
-              {formData.knownIssues.length > 0 && (
-                <ul className="space-y-2">
-                  {formData.knownIssues.map((issue, index) => (
-                    <li
-                      key={index}
-                      className="bg-[rgb(var(--bg-card-alt))] rounded-lg px-4 py-2 flex items-center justify-between"
-                    >
-                      <span className="text-[rgb(var(--text-primary))] text-sm">
-                        {issue}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveItem("knownIssues", index)}
-                        className="text-red-400 hover:text-red-300 transition-colors"
-                      >
-                        <FaTrash size={14} />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
+            <ListField
+              id="game-knownIssues"
+              label="Known Issues"
+              itemName="issue"
+              placeholder="Add a known issue"
+              items={formData.knownIssues}
+              onChange={(knownIssues) => setFormData({ ...formData, knownIssues })}
+              pending={currentIssue}
+              onPendingChange={setCurrentIssue}
+            />
 
-            {/* Community Tips */}
-            <div>
-              <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
-                Community Tips
-              </label>
-              <div className="flex gap-2 mb-2">
-                <input
-                  type="text"
-                  value={currentTip}
-                  onChange={(e) => setCurrentTip(e.target.value)}
-                  onKeyPress={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      handleAddItem("communityTips", currentTip, setCurrentTip);
-                    }
-                  }}
-                  className="flex-1 min-w-0 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link"
-                  placeholder="Add a community tip"
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleAddItem("communityTips", currentTip, setCurrentTip)
-                  }
-                  className="bg-olive hover:bg-olive-hover text-white px-4 py-2 rounded-lg transition-colors"
-                >
-                  <FaPlus />
-                </button>
-              </div>
-              {formData.communityTips.length > 0 && (
-                <ul className="space-y-2">
-                  {formData.communityTips.map((tip, index) => (
-                    <li
-                      key={index}
-                      className="bg-[rgb(var(--bg-card-alt))] rounded-lg px-4 py-2 flex items-center justify-between"
-                    >
-                      <span className="text-[rgb(var(--text-primary))] text-sm">
-                        {tip}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveItem("communityTips", index)}
-                        className="text-red-400 hover:text-red-300 transition-colors"
-                      >
-                        <FaTrash size={14} />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
+            <ListField
+              id="game-communityTips"
+              label="Community Tips"
+              itemName="tip"
+              placeholder="Add a community tip"
+              items={formData.communityTips}
+              onChange={(communityTips) => setFormData({ ...formData, communityTips })}
+              pending={currentTip}
+              onPendingChange={setCurrentTip}
+            />
           </div>
 
           {/* Playability Status */}
           <div className="space-y-4">
-            <h3 className="text-lg font-semibold text-[rgb(var(--text-primary))] border-b border-[rgb(var(--border-color))] pb-2">
+            <h3
+              id="game-playability-title"
+              className="text-lg font-semibold text-[rgb(var(--text-primary))] border-b border-[rgb(var(--border-color))] pb-2"
+            >
               Playability Status
             </h3>
 
             <div>
-              <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
-                Playability Status
-              </label>
               <select
+                id="game-playabilityStatus"
+                aria-labelledby="game-playability-title"
                 value={formData.playabilityStatus}
                 onChange={(e) => {
                   const newStatus = e.target.value;
@@ -1542,6 +1461,10 @@ export default function AddGameDetailsModal({
               </select>
             </div>
 
+            {/* "Playable" and "Unplayable" already answer this */}
+            {(formData.playabilityStatus === "community_alternative" ||
+              formData.playabilityStatus === "remastered_available" ||
+              (!formData.playabilityStatus && formData.isUnplayable)) && (
             <div className="flex items-center">
               <input
                 type="checkbox"
@@ -1562,14 +1485,16 @@ export default function AddGameDetailsModal({
                 Original game is unplayable
               </label>
             </div>
+            )}
 
             {formData.playabilityStatus === "community_alternative" && (
               <div className="space-y-4">
                 <div>
-                  <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+                  <label htmlFor="game-communityAlternativeName" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
                     Community Alternative Name
                   </label>
                   <input
+                    id="game-communityAlternativeName"
                     type="text"
                     value={formData.communityAlternativeName}
                     onChange={(e) =>
@@ -1583,17 +1508,22 @@ export default function AddGameDetailsModal({
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+                  <label htmlFor="game-communityAlternativeUrl" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
                     Website URL (Optional)
                   </label>
                   <input
+                    id="game-communityAlternativeUrl"
                     type="url"
                     value={formData.communityAlternativeUrl}
                     onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        communityAlternativeUrl: e.target.value,
-                      })
+                      handleUrlChange("communityAlternativeUrl", e.target.value)
+                    }
+                    onBlur={(e) =>
+                      handleUrlBlur(
+                        "communityAlternativeUrl",
+                        e.target.value,
+                        "Community Alternative Website URL"
+                      )
                     }
                     placeholder="https://example.com"
                     className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link border border-[rgb(var(--border-color))]"
@@ -1602,6 +1532,11 @@ export default function AddGameDetailsModal({
                     Link to the community alternative&apos;s website or store
                     page
                   </p>
+                  {urlErrors.communityAlternativeUrl && (
+                    <p className="text-xs text-red-400 mt-1">
+                      {urlErrors.communityAlternativeUrl}
+                    </p>
+                  )}
                   {formData.communityAlternativeUrl && (
                     <UrlSafetyIndicator
                       url={formData.communityAlternativeUrl}
@@ -1610,17 +1545,22 @@ export default function AddGameDetailsModal({
                   )}
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+                  <label htmlFor="game-communityAlternativeDownloadLink" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
                     Direct Download Link (Optional)
                   </label>
                   <input
+                    id="game-communityAlternativeDownloadLink"
                     type="url"
                     value={formData.communityAlternativeDownloadLink}
                     onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        communityAlternativeDownloadLink: e.target.value,
-                      })
+                      handleUrlChange("communityAlternativeDownloadLink", e.target.value)
+                    }
+                    onBlur={(e) =>
+                      handleUrlBlur(
+                        "communityAlternativeDownloadLink",
+                        e.target.value,
+                        "Community Alternative Download Link"
+                      )
                     }
                     placeholder="https://example.com/download"
                     className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link border border-[rgb(var(--border-color))]"
@@ -1633,6 +1573,11 @@ export default function AddGameDetailsModal({
                     ⚠️ Security: All download links are reviewed by admins.
                     Malicious links will result in account bans.
                   </p>
+                  {urlErrors.communityAlternativeDownloadLink && (
+                    <p className="text-xs text-red-400 mt-1">
+                      {urlErrors.communityAlternativeDownloadLink}
+                    </p>
+                  )}
                   {formData.communityAlternativeDownloadLink && (
                     <UrlSafetyIndicator
                       url={formData.communityAlternativeDownloadLink}
@@ -1646,10 +1591,11 @@ export default function AddGameDetailsModal({
             {formData.playabilityStatus === "remastered_available" && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+                  <label htmlFor="game-remasteredName" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
                     Remastered Name
                   </label>
                   <input
+                    id="game-remasteredName"
                     type="text"
                     value={formData.remasteredName}
                     onChange={(e) =>
@@ -1664,10 +1610,11 @@ export default function AddGameDetailsModal({
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+                  <label htmlFor="game-remasteredPlatform" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
                     Remastered Platform
                   </label>
                   <input
+                    id="game-remasteredPlatform"
                     type="text"
                     value={formData.remasteredPlatform}
                     onChange={(e) =>
@@ -1687,10 +1634,11 @@ export default function AddGameDetailsModal({
           {/* Submitter Notes */}
           {mode === "suggest" && (
           <div>
-            <label className="block text-sm font-medium text-[rgb(var(--text-primary))] mb-2">
+            <label htmlFor="game-submitterNotes" className="block text-sm font-medium text-[rgb(var(--text-primary))] mb-2">
               Additional Notes
             </label>
             <textarea
+              id="game-submitterNotes"
               value={formData.submitterNotes}
               onChange={(e) =>
                 setFormData({ ...formData, submitterNotes: e.target.value })
@@ -1703,60 +1651,62 @@ export default function AddGameDetailsModal({
           )}
 
           {/* Action Buttons */}
-          <div className="flex gap-4 pt-4">
-            <button
-              type="button"
-              onClick={requestClose}
-              className="flex-1 bg-[rgb(var(--bg-card-alt))] hover:bg-[rgb(var(--bg-card))] text-[rgb(var(--text-primary))] font-semibold py-3 px-6 rounded-lg transition-colors border border-[rgb(var(--border-color))]"
-              disabled={isSubmitting}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="flex-1 bg-olive hover:bg-olive-hover text-white font-semibold py-3 px-6 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              disabled={isSubmitting}
-            >
-              {mode === "suggest"
-                ? isSubmitting
-                  ? "Submitting..."
-                  : "Submit for Review"
-                : isSubmitting
-                  ? "Saving..."
-                  : mode === "add"
-                    ? "Add game"
-                    : "Save changes"}
-            </button>
+          <div className="sticky bottom-0 z-10 -mx-6 -mb-6 border-t border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card))] px-6 py-4">
+            {confirmDiscard ? (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-3"
+              >
+                <p className="text-sm font-medium text-[rgb(var(--text-primary))]">
+                  Discard what you typed?
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    autoFocus
+                    onClick={() => setConfirmDiscard(false)}
+                    className="min-h-[44px] rounded-lg border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] px-4 text-sm font-medium text-[rgb(var(--text-primary))]"
+                  >
+                    Keep editing
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="min-h-[44px] rounded-lg bg-red-600 px-4 text-sm font-medium text-white hover:bg-red-700"
+                  >
+                    Discard
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex gap-4">
+                <button
+                  type="button"
+                  onClick={requestClose}
+                  className="flex-1 bg-[rgb(var(--bg-card-alt))] hover:bg-[rgb(var(--bg-card))] text-[rgb(var(--text-primary))] font-semibold py-3 px-6 rounded-lg transition-colors border border-[rgb(var(--border-color))]"
+                  disabled={isSubmitting}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 bg-olive hover:bg-olive-hover text-white font-semibold py-3 px-6 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  disabled={isSubmitting}
+                >
+                  {mode === "suggest"
+                    ? isSubmitting
+                      ? "Submitting..."
+                      : "Submit for Review"
+                    : isSubmitting
+                      ? "Saving..."
+                      : mode === "add"
+                        ? "Add game"
+                        : "Save changes"}
+                </button>
+              </div>
+            )}
           </div>
         </form>
-
-        {confirmDiscard && (
-          <div
-            role="alert"
-            className="sticky bottom-0 z-20 flex flex-wrap items-center justify-between gap-3 border-t border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card))] p-4"
-          >
-            <p className="text-sm font-medium text-[rgb(var(--text-primary))]">
-              Discard what you typed?
-            </p>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                autoFocus
-                onClick={() => setConfirmDiscard(false)}
-                className="min-h-[44px] rounded-lg border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] px-4 text-sm font-medium text-[rgb(var(--text-primary))]"
-              >
-                Keep editing
-              </button>
-              <button
-                type="button"
-                onClick={onClose}
-                className="min-h-[44px] rounded-lg bg-red-600 px-4 text-sm font-medium text-white hover:bg-red-700"
-              >
-                Discard
-              </button>
-            </div>
-          </div>
-        )}
       </div>
     </div>
   );

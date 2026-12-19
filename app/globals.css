@@ -973,6 +973,20 @@ label:active > .toggle-squash::after {
 }
 
 /*
+ * Table rows only fade. Sliding them would overflow the table's scrolling
+ * wrapper and flash a scroll bar until the animation ends.
+ */
+tbody.stagger-in > * {
+  animation-name: row-fade;
+}
+
+@keyframes row-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/*
  * Respect the visitor's reduced-motion setting. Spinners keep turning because
  * they are the only sign that something is still loading.
  */
