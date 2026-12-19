@@ -23,10 +23,17 @@ import {
   type GameDownloadLinkField,
 } from "@/types/crowdsource";
 import { REVIEWER_APPLICATION_CONFIG } from "./reviewer-application-config";
+import { DELETED_FAQS } from "./faq-trash";
+import type { Db, ObjectId } from "mongodb";
 import clientPromise from "./mongodb";
 import { toObjectId } from "@/lib/mongo-sanitize";
 import { sanitizeString } from "@/lib/security";
 import { parseClampedLimit } from "@/lib/request-validation";
+import {
+  effectiveStatus,
+  isAccountActive,
+  statusAfterRestore,
+} from "@/lib/account-status";
 
 // Helper to convert MongoDB document to User
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -36,6 +43,7 @@ function toUser(doc: any): User {
     id: doc._id.toString(),
     createdAt: doc.createdAt || new Date(),
     lastLoginAt: doc.lastLoginAt || new Date(),
+    status: effectiveStatus(doc),
   } as User;
 }
 
@@ -576,7 +584,8 @@ export async function getCrowdsourceStats(): Promise<CrowdsourceStats> {
   return {
     totalUsers: users.length,
     activeUsers: users.filter((u) => u.status === "active").length,
-    suspendedUsers: users.filter((u) => u.status === "suspended").length,
+    suspendedUsers: users.filter((u) => effectiveStatus(u) === "suspended")
+      .length,
     blockedUsers: users.filter((u) => u.status === "blocked").length,
     totalSubmissions: corrections.length,
     pendingSubmissions: corrections.filter((c) => c.status === "pending")
@@ -630,20 +639,58 @@ export async function getUserStats(userId: string): Promise<UserStats | null> {
 
 // Permission checks
 export function canReviewCorrections(user: User): boolean {
-  return user.role === "reviewer" || user.role === "admin";
+  // Staff powers stop as soon as the account is blocked, suspended or restricted
+  return (
+    (user.role === "reviewer" || user.role === "admin") &&
+    isAccountActive(user.status)
+  );
 }
 
 export function canManageUsers(user: User): boolean {
-  return user.role === "admin";
+  return user.role === "admin" && isAccountActive(user.status);
+}
+
+/** OpenLIVE status is edited by its developer, and by admins. */
+export function canManageOpenLive(user: User): boolean {
+  return (
+    (user.role === "openlive" || user.role === "admin") &&
+    isAccountActive(user.status)
+  );
 }
 
 export function canSubmitCorrections(user: User): boolean {
   // Allow submission only if status is active or not set (for new users)
   // Blocked, suspended, restricted, and deleted users cannot submit
-  return !user.status || user.status === "active";
+  return isAccountActive(user.status);
 }
 
 // Delete user and anonymize their content
+// Copies of a person's name stored next to their ID: collection, ID, name.
+// Deleting an account hides them and restoring it puts them back.
+const NAME_COPIES = [
+  ["corrections", "reviewedBy", "reviewedByName"],
+  ["gameSubmissions", "submittedBy", "submittedByName"],
+  ["gameSubmissions", "reviewedBy", "reviewedByName"],
+  ["faqSubmissions", "submittedBy", "submittedByName"],
+  ["faqSubmissions", "reviewedBy", "reviewedByName"],
+  ["faqs", "createdBy", "createdByName"],
+  ["faqs", "updatedBy", "updatedByName"],
+  [DELETED_FAQS, "createdBy", "createdByName"],
+  [DELETED_FAQS, "updatedBy", "updatedByName"],
+  ["reviewerApplications", "userId", "userName"],
+  ["reviewerApplications", "adminId", "adminName"],
+] as const;
+
+async function setNameCopies(db: Db, userId: string, name: string) {
+  await Promise.all(
+    NAME_COPIES.map(([collection, idField, nameField]) =>
+      db
+        .collection(collection)
+        .updateMany({ [idField]: userId }, { $set: { [nameField]: name } })
+    )
+  );
+}
+
 export async function deleteUserAndAnonymizeContent(
   userId: string
 ): Promise<void> {
@@ -651,6 +698,42 @@ export async function deleteUserAndAnonymizeContent(
   if (!objectId) return;
   const client = await clientPromise;
   const db = client.db("GFWL");
+  const userDoc = await db.collection("users").findOne({ _id: objectId });
+
+  // A second delete would save "Deleted Account" over what a restore needs
+  if (userDoc?.status === "deleted") return;
+
+  // Detaching content erases who it came from, so first note it on the account
+  // (admin-only) for a restore to reattach
+  if (userDoc) {
+    const submitted = await db
+      .collection("corrections")
+      .find({ submittedBy: userId }, { projection: { _id: 1 } })
+      .toArray();
+    const reviewed = await db
+      .collection("auditLogs")
+      .find({ changedBy: userId }, { projection: { _id: 1, changedByRole: 1 } })
+      .toArray();
+    const applications = await db
+      .collection("reviewerApplications")
+      .find({ userId }, { projection: { _id: 1, userEmail: 1 } })
+      .toArray();
+    await db.collection("users").updateOne(
+      { _id: objectId },
+      {
+        $set: {
+          detachedContent: {
+            correctionIds: submitted.map((c) => c._id),
+            reviews: reviewed.map((l) => ({ id: l._id, role: l.changedByRole })),
+            applications: applications.map((a) => ({
+              id: a._id,
+              email: a.userEmail,
+            })),
+          },
+        },
+      }
+    );
+  }
 
   // 1. Anonymize correction submissions by this user
   await db.collection("corrections").updateMany(
@@ -670,7 +753,6 @@ export async function deleteUserAndAnonymizeContent(
       $set: {
         changedBy: "deleted",
         changedByName: "Deleted Account",
-        changedByRole: "user",
       },
     }
   );
@@ -685,9 +767,14 @@ export async function deleteUserAndAnonymizeContent(
     }
   );
 
-  // 4. Soft delete the user account (mark as deleted, keep provider info for tracking)
+  // 4. Hide the name everywhere else it was copied to
+  await setNameCopies(db, userId, "Deleted Account");
+  await db
+    .collection("reviewerApplications")
+    .updateMany({ userId }, { $set: { userEmail: "" } });
+
+  // 5. Soft delete the user account (mark as deleted, keep provider info for tracking)
   // Archive the original name and image for admin tracking purposes
-  const userDoc = await db.collection("users").findOne({ _id: objectId });
   const originalName = userDoc?.name || "Unknown User";
   const originalImage = userDoc?.image || null;
   
@@ -696,6 +783,8 @@ export async function deleteUserAndAnonymizeContent(
     {
       $set: {
         status: "deleted",
+        // Put back on restore, so deleting cannot clear a block or suspension
+        statusBeforeDeletion: userDoc?.status || "active",
         name: "Deleted Account", // Frontend display name
         archivedName: originalName, // Admin-only archived name for tracking
         archivedImage: originalImage, // Admin-only archived image for restoration
@@ -736,21 +825,53 @@ export async function restoreDeletedUser(userId: string, adminOverride: boolean 
   const restoredName = user.archivedName || user.name || "User";
   const restoredImage = user.archivedImage || null;
 
+  // Reattach first: the name updates below find this content by user ID
+  const detached = user.detachedContent as
+    | {
+        correctionIds: unknown[];
+        reviews: { id: unknown; role?: string }[];
+        applications?: { id: unknown; email?: string }[];
+      }
+    | undefined;
+  if (detached) {
+    await db.collection("corrections").updateMany(
+      {
+        _id: { $in: detached.correctionIds as ObjectId[] },
+        submittedBy: "deleted",
+      },
+      { $set: { submittedBy: userId } }
+    );
+    // Grouped by role: older deletions overwrote it, so it has to be put back
+    for (const role of new Set(detached.reviews.map((r) => r.role))) {
+      const ids = detached.reviews.filter((r) => r.role === role).map((r) => r.id);
+      await db.collection("auditLogs").updateMany(
+        { _id: { $in: ids as ObjectId[] }, changedBy: "deleted" },
+        { $set: { changedBy: userId, ...(role ? { changedByRole: role } : {}) } }
+      );
+    }
+    for (const { id, email } of detached.applications ?? []) {
+      await db
+        .collection("reviewerApplications")
+        .updateOne({ _id: id as ObjectId }, { $set: { userEmail: email ?? "" } });
+    }
+  }
+
   // 1. Restore the user account
   await usersCollection.updateOne(
     { _id: objectId },
     {
       $set: {
-        status: "active",
+        status: statusAfterRestore(user),
         name: restoredName,
         image: restoredImage, // Restore archived image
         lastLoginAt: new Date(),
       },
       $unset: {
         deletedAt: "",
-        suspendedUntil: "",
+        statusBeforeDeletion: "",
         archivedName: "", // Remove archived name on restoration
         archivedImage: "", // Remove archived image on restoration
+        detachedContent: "",
       },
     }
   );
@@ -784,6 +905,9 @@ export async function restoreDeletedUser(userId: string, adminOverride: boolean 
       },
     }
   );
+
+  // 5. And everywhere else it was hidden
+  await setNameCopies(db, userId, restoredName);
 
   return true;
 }
@@ -840,46 +964,44 @@ export async function addBannedProvider(data: {
   });
 }
 
+/**
+ * Puts an account's sign-in on the permanent ban list, or takes it off.
+ */
+export async function setSignInBan(
+  account: Record<string, unknown>,
+  banned: boolean,
+  by: { id: string; name: string; reason: string }
+): Promise<void> {
+  const info = (account.providerInfo ?? account) as Record<string, unknown>;
+  const provider = info.provider as OAuthProvider | undefined;
+  const providerAccountId = info.providerAccountId as string | undefined;
+  if (!provider || !providerAccountId) return;
+
+  const client = await clientPromise;
+  const list = client.db("GFWL").collection("bannedProviders");
+  if (!banned) {
+    await list.deleteMany({ provider, providerAccountId });
+    return;
+  }
+
+  if (await list.findOne({ provider, providerAccountId })) return;
+  await addBannedProvider({
+    provider,
+    providerAccountId,
+    userId: String(account._id),
+    reason: by.reason,
+    bannedBy: by.id,
+    bannedByName: by.name,
+  });
+}
+
 // Reviewer Application System
 
 /**
  * Check if a user is eligible to apply for reviewer role
  */
 export async function userEligibleForReviewer(userId: string): Promise<boolean> {
-  const user = await getUserById(userId);
-  if (!user || user.role !== "user" || user.status !== "active") {
-    return false;
-  }
-
-  // Check account age
-  const accountAgeDays =
-    (Date.now() - new Date(user.createdAt).getTime()) / (1000 * 60 * 60 * 24);
-  if (accountAgeDays < REVIEWER_APPLICATION_CONFIG.MIN_ACCOUNT_AGE_DAYS) {
-    return false;
-  }
-
-  // Check submission counts
-  if (
-    user.submissionsCount < REVIEWER_APPLICATION_CONFIG.MIN_CORRECTIONS_SUBMITTED
-  ) {
-    return false;
-  }
-
-  if (user.approvedCount < REVIEWER_APPLICATION_CONFIG.MIN_CORRECTIONS_ACCEPTED) {
-    return false;
-  }
-
-  // Check minimum approval rate (only when user has at least one reviewed correction)
-  const reviewedCount =
-    (user.approvedCount || 0) + (user.rejectedCount || 0);
-  if (reviewedCount > 0) {
-    const approvalRate = (user.approvedCount || 0) / reviewedCount;
-    if (approvalRate < REVIEWER_APPLICATION_CONFIG.MIN_APPROVAL_RATE) {
-      return false;
-    }
-  }
-
-  return true;
+  return (await getUserEligibilityDetails(userId)).eligible;
 }
 
 /**
@@ -888,7 +1010,6 @@ export async function userEligibleForReviewer(userId: string): Promise<boolean> 
 export async function getUserEligibilityDetails(userId: string): Promise<{
   eligible: boolean;
   accountAgeDays: number;
-  submissionsCount: number;
   approvedCount: number;
   rejectedCount: number;
   approvalRate: number;
@@ -899,7 +1020,6 @@ export async function getUserEligibilityDetails(userId: string): Promise<{
     return {
       eligible: false,
       accountAgeDays: 0,
-      submissionsCount: 0,
       approvedCount: 0,
       rejectedCount: 0,
       approvalRate: 0,
@@ -910,6 +1030,12 @@ export async function getUserEligibilityDetails(userId: string): Promise<{
   const accountAgeDays =
     (Date.now() - new Date(user.createdAt).getTime()) / (1000 * 60 * 60 * 24);
   const missingRequirements: string[] = [];
+
+  if (!isAccountActive(user.status)) {
+    missingRequirements.push(
+      "Your account can't be suspended, restricted or blocked"
+    );
+  }
   const rejectedCount = user.rejectedCount ?? 0;
   const reviewedCount = (user.approvedCount ?? 0) + rejectedCount;
   const approvalRate =
@@ -926,16 +1052,10 @@ export async function getUserEligibilityDetails(userId: string): Promise<{
       `Account must be at least ${REVIEWER_APPLICATION_CONFIG.MIN_ACCOUNT_AGE_DAYS} days old (currently ${Math.floor(accountAgeDays)} days)`
     );
   }
-  if (
-    user.submissionsCount < REVIEWER_APPLICATION_CONFIG.MIN_CORRECTIONS_SUBMITTED
-  ) {
+  const approvedCount = user.approvedCount ?? 0;
+  if (approvedCount < REVIEWER_APPLICATION_CONFIG.MIN_CORRECTIONS_ACCEPTED) {
     missingRequirements.push(
-      `Must have at least ${REVIEWER_APPLICATION_CONFIG.MIN_CORRECTIONS_SUBMITTED} corrections submitted (currently ${user.submissionsCount})`
-    );
-  }
-  if (user.approvedCount < REVIEWER_APPLICATION_CONFIG.MIN_CORRECTIONS_ACCEPTED) {
-    missingRequirements.push(
-      `Must have at least ${REVIEWER_APPLICATION_CONFIG.MIN_CORRECTIONS_ACCEPTED} corrections accepted (currently ${user.approvedCount})`
+      `Must have at least ${REVIEWER_APPLICATION_CONFIG.MIN_CORRECTIONS_ACCEPTED} corrections accepted (currently ${approvedCount})`
     );
   }
   if (reviewedCount > 0 && approvalRate < REVIEWER_APPLICATION_CONFIG.MIN_APPROVAL_RATE) {
@@ -951,8 +1071,7 @@ export async function getUserEligibilityDetails(userId: string): Promise<{
   return {
     eligible: missingRequirements.length === 0,
     accountAgeDays: Math.floor(accountAgeDays),
-    submissionsCount: user.submissionsCount,
-    approvedCount: user.approvedCount,
+    approvedCount,
     rejectedCount,
     approvalRate,
     missingRequirements,

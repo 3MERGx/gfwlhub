@@ -9,6 +9,7 @@ import { usePathname } from "next/navigation";
 import UserMenu from "./UserMenu";
 import ThemeToggle from "./ThemeToggle";
 import GameSearch from "./GameSearch";
+import CountBadge from "./CountBadge";
 import { safeLog } from "@/lib/security";
 
 const DISCORD_INVITE = "https://discord.gg/PR75T8xMWS";
@@ -16,13 +17,13 @@ const DISCORD_INVITE = "https://discord.gg/PR75T8xMWS";
 const NAV_LINKS = [
   {
     href: "/supported-games",
-    label: "Supported Games",
-    title: "View list of supported GFWL games",
+    label: "Games",
+    title: "Browse GFWL games and their support status",
   },
   {
-    href: "/leaderboard",
-    label: "Leaderboard",
-    title: "Community contributor leaderboard",
+    href: "/download",
+    label: "Activation Tool",
+    title: "Get the GFWL Legacy 5x5 activation tool",
   },
   {
     href: "/faq",
@@ -31,24 +32,24 @@ const NAV_LINKS = [
   },
   {
     href: "/contact",
-    label: "Game Communities",
+    label: "Communities",
     title: "Find game Discord and Reddit communities",
   },
   {
-    href: "/download",
-    label: "5x5 Activation Bypass",
-    title: "Download GFWL Legacy 5x5 activation bypass tool",
+    href: "/leaderboard",
+    label: "Leaderboard",
+    title: "Community contributor leaderboard",
   },
 ] as const;
 
 function NavLinkClass(active: boolean) {
   return active
-    ? "text-white font-semibold underline underline-offset-4 decoration-2"
-    : "text-white/90 hover:text-white hover:underline underline-offset-4 decoration-2 transition-colors";
+    ? "text-nav-fg font-semibold"
+    : "text-nav-fg/90 hover:text-nav-fg transition-colors";
 }
 
 const mobileNavItemClass =
-  "block rounded-md px-3 py-2 -mx-1 hover:bg-white/10 transition-colors";
+  "block rounded-md px-3 py-2 -mx-1 hover:bg-nav-fg/10 transition-colors";
 
 export default function Header() {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -235,25 +236,28 @@ export default function Header() {
     };
   }, [isMenuOpen]);
 
-  const pendingBadge =
-    totalPending > 0 ? (
-      <span className="bg-orange-500 text-white text-xs font-bold rounded-full min-w-[20px] h-5 flex items-center justify-center px-1.5">
-        {totalPending > 99 ? "99+" : totalPending}
-      </span>
-    ) : null;
+  const pendingBadge = (id: string) => (
+    <CountBadge
+      id={id}
+      count={totalPending}
+      className="bg-orange-500 text-white text-xs font-bold rounded-full min-w-[20px] h-5 flex items-center justify-center px-1.5"
+    />
+  );
 
   return (
-    <header className="sticky top-0 z-50 bg-[#107c10] text-white shadow-md">
+    <header className="sticky top-0 z-50 bg-nav text-nav-fg shadow-md">
       <div className="container mx-auto px-4 min-w-0">
         <div className="relative flex justify-between items-center h-16 gap-3 min-w-0">
           <button
             type="button"
-            className="relative z-10 xl:hidden text-white rounded-md p-1 focus:outline-none focus:ring-2 focus:ring-white focus:ring-offset-2 focus:ring-offset-[#107c10]"
+            className="relative z-10 xl:hidden text-nav-fg rounded-md p-1 focus:outline-none focus:ring-2 focus:ring-nav-fg focus:ring-offset-2 focus:ring-offset-nav"
             onClick={toggleMenu}
             aria-label={isMenuOpen ? "Close menu" : "Open menu"}
             aria-expanded={isMenuOpen}
           >
-            {isMenuOpen ? <FaTimes size={24} /> : <FaBars size={24} />}
+            <span key={isMenuOpen ? "close" : "open"} className="animate-pop">
+              {isMenuOpen ? <FaTimes size={24} /> : <FaBars size={24} />}
+            </span>
           </button>
 
           <Link
@@ -282,7 +286,7 @@ export default function Header() {
                     title={link.title}
                     aria-current={isActive(link.href) ? "page" : undefined}
                   >
-                    {link.label}
+                    <span className="nav-sweep">{link.label}</span>
                   </Link>
                 </li>
               ))}
@@ -299,8 +303,8 @@ export default function Header() {
                       isActive("/dashboard") ? "page" : undefined
                     }
                   >
-                    <span>Dashboard</span>
-                    {pendingBadge}
+                    <span className="nav-sweep">Dashboard</span>
+                    {pendingBadge("header")}
                   </Link>
                 </li>
               )}
@@ -311,7 +315,6 @@ export default function Header() {
             <GameSearch
               variant="header"
               id="header-game-search"
-              className="w-44 2xl:w-56"
             />
             <ThemeToggle />
             <UserMenu />
@@ -324,14 +327,14 @@ export default function Header() {
       </div>
 
       {isMenuOpen && (
-        <div className="xl:hidden fixed inset-0 top-16 z-40">
+        <div className="xl:hidden fixed inset-0 top-16 z-40 animate-fade-in">
           <button
             type="button"
-            className="absolute inset-0 bg-black/40"
+            className="absolute inset-0 modal-scrim"
             aria-label="Close menu"
             onClick={() => setIsMenuOpen(false)}
           />
-          <div className="relative max-h-[calc(100dvh-4rem)] overflow-x-hidden overflow-y-auto bg-[#0e6b0e] py-4 shadow-lg">
+          <div className="relative max-h-[calc(100dvh-4rem)] overflow-x-hidden overflow-y-auto bg-nav py-4 shadow-lg">
             <nav className="container mx-auto px-4 min-w-0">
               <div className="mb-4 min-w-0">
                 <GameSearch
@@ -354,7 +357,7 @@ export default function Header() {
                       title={link.title}
                       aria-current={isActive(link.href) ? "page" : undefined}
                     >
-                      {link.label}
+                      <span className="nav-sweep">{link.label}</span>
                     </Link>
                   </li>
                 ))}
@@ -363,16 +366,16 @@ export default function Header() {
                     href={DISCORD_INVITE}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className={`${mobileNavItemClass} text-white/90 hover:text-white`}
+                    className={`${mobileNavItemClass} text-nav-fg/85 hover:text-nav-fg`}
                     onClick={() => setIsMenuOpen(false)}
                     title="Join the GFWL Hub Discord"
                   >
-                    Join Discord
+                    <span className="nav-sweep">Join Discord</span>
                   </Link>
                 </li>
                 {isStaff && (
                   <>
-                    <li className="my-2 border-t border-white/20" />
+                    <li className="my-2 border-t border-nav-fg/20" />
                     <li>
                       <Link
                         href="/dashboard"
@@ -385,13 +388,13 @@ export default function Header() {
                           isActive("/dashboard") ? "page" : undefined
                         }
                       >
-                        <span>Dashboard</span>
-                        {pendingBadge}
+                        <span className="nav-sweep">Dashboard</span>
+                        {pendingBadge("header-menu")}
                       </Link>
                     </li>
                   </>
                 )}
-                <li className="my-2 border-t border-white/20" />
+                <li className="my-2 border-t border-nav-fg/20" />
                 <li>
                   <ThemeToggle
                     label="Theme"

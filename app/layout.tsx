@@ -97,7 +97,7 @@ export default function RootLayout({
         />
       </head>
       <body
-        className={`h-full min-h-screen flex flex-col bg-[rgb(var(--bg-primary))] text-[rgb(var(--text-primary))] ${inter.className}`}
+        className={`min-h-screen flex flex-col bg-[rgb(var(--bg-primary))] text-[rgb(var(--text-primary))] ${inter.className}`}
       >
         <Providers>
           <ErrorBoundary>

@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
-import { useRouter, usePathname } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { safeLog } from "@/lib/security";
 import { useToast } from "@/components/ui/toast-context";
 import { useCSRF } from "@/hooks/useCSRF";
@@ -10,33 +10,31 @@ import { usePusherChannel } from "@/hooks/usePusherChannel";
 import { PUSHER_EVENTS } from "@/lib/pusher-client";
 import Link from "next/link";
 import {
-  FaToggleOn,
-  FaToggleOff,
   FaSearch,
   FaChevronLeft,
   FaChevronRight,
+  FaPen,
+  FaPlus,
 } from "react-icons/fa";
 import DashboardLayout from "@/components/DashboardLayout";
 import DashboardPageHeader from "@/components/dashboard/DashboardPageHeader";
 import DashboardEmptyState from "@/components/dashboard/DashboardEmptyState";
-import DashboardToolbar, {
-  FilterChip,
-} from "@/components/dashboard/DashboardToolbar";
 import QueueCounts from "@/components/dashboard/QueueCounts";
-import StatusPill from "@/components/dashboard/StatusPill";
-import DisabledGamePrompt from "@/app/games/[slug]/DisabledGamePrompt";
+import VisibilitySwitch from "@/components/dashboard/VisibilitySwitch";
 import AddGameDetailsModal from "@/components/AddGameDetailsModal";
-import { ListSkeleton } from "@/components/ui/loading-skeleton";
+import { useEntrance } from "@/hooks/useEntrance";
+import { DashboardPageSkeleton } from "@/components/dashboard/DashboardSkeletons";
+import { useListMotion } from "@/hooks/useListMotion";
+import { missingRecommended, missingRequired } from "@/lib/game-completeness";
+import type { Game as FullGame } from "@/data/games";
 
 interface Game {
-  id?: string;
   slug: string;
   title: string;
   status: "supported" | "testing" | "unsupported";
   activationType: string;
   featureEnabled: boolean;
   submissionCount?: number;
-  // Game data fields for minimum check
   description?: string;
   releaseDate?: string;
   developer?: string;
@@ -46,41 +44,54 @@ interface Game {
   imageUrl?: string;
 }
 
-// Minimum required fields for a game to be enabled
-const hasMinimumFields = (game: Game): boolean => {
-  return !!(
-    game.title &&
-    game.imageUrl &&
-    game.description &&
-    game.releaseDate &&
-    game.developer &&
-    game.publisher &&
-    game.genres &&
-    game.genres.length > 0 &&
-    game.platforms &&
-    game.platforms.length > 0
-  );
+type Filter = "all" | "enabled" | "disabled" | "missing" | "submissions";
+
+const FILTERS: Record<Filter, (game: Game) => boolean> = {
+  all: () => true,
+  enabled: (game) => game.featureEnabled,
+  disabled: (game) => !game.featureEnabled,
+  missing: (game) =>
+    missingRequired(game).length + missingRecommended(game).length > 0,
+  submissions: (game) => (game.submissionCount ?? 0) > 0,
 };
+
+const NEW_GAME: FullGame = {
+  id: "",
+  slug: "",
+  title: "",
+  activationType: "Legacy (5x5)",
+  status: "testing",
+  description: "",
+  releaseDate: "",
+  developer: "",
+  publisher: "",
+  genres: [],
+  platforms: [],
+};
+
+const GAMES_PER_PAGE = 15;
+const PAGE_BUTTON =
+  "h-11 min-w-[2.75rem] rounded-lg border border-[rgb(var(--border-color))] text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed";
 
 function GamesManagementPage() {
   const { data: session, status } = useSession();
   const router = useRouter();
-  const pathname = usePathname();
   const { showToast } = useToast();
   const { csrfToken } = useCSRF();
   const [games, setGames] = useState<Game[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const entrance = useEntrance(loading || status === "loading");
   const [searchQuery, setSearchQuery] = useState("");
-  const [showEnabledOnly, setShowEnabledOnly] = useState(false);
-  const [showDisabledOnly, setShowDisabledOnly] = useState(false);
-  const [updating, setUpdating] = useState<string | null>(null);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [updating, setUpdating] = useState<Set<string>>(new Set());
   const [currentPage, setCurrentPage] = useState(1);
-  const gamesPerPage = 15;
-  const [selectedDisabledGame, setSelectedDisabledGame] = useState<Game | null>(
-    null
-  );
-  const [showAddDetailsModal, setShowAddDetailsModal] = useState(false);
-  const [showFilters, setShowFilters] = useState(false);
+  const [form, setForm] = useState<{
+    mode: "edit" | "add";
+    game: FullGame;
+  } | null>(null);
+  const [opening, setOpening] = useState<string | null>(null);
+  const isAdmin = session?.user?.role === "admin";
 
   useEffect(() => {
     if (status === "unauthenticated") {
@@ -90,437 +101,426 @@ function GamesManagementPage() {
     }
   }, [status, session, router]);
 
-  useEffect(() => {
-    if (session?.user?.role === "admin") {
-      fetchGames();
-    }
-  }, [session]);
-
-  const fetchGames = async () => {
+  const fetchGames = useCallback(async () => {
     try {
       const response = await fetch(`/api/games/manage?_t=${Date.now()}`, {
         cache: "no-store",
       });
-      if (response.ok) {
-        const data = await response.json();
-        setGames(data);
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || "The server couldn't send the list.");
       }
+      setGames(await response.json());
+      setLoadError("");
     } catch (error) {
       safeLog.error("Error fetching games:", error);
+      setLoadError(
+        error instanceof Error ? error.message : "Something went wrong."
+      );
     } finally {
       setLoading(false);
     }
-  };
-
-  usePusherChannel(PUSHER_EVENTS.GAMES_UPDATED, () => {
-    fetchGames();
-  });
-
-  useEffect(() => {
-    const onFocus = () => fetchGames();
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
   }, []);
 
-  const toggleFeatureEnabled = async (slug: string, currentValue: boolean) => {
-    setUpdating(slug);
-    try {
-      const response = await fetch(`/api/games/${slug}/toggle-feature`, {
-        method: "PATCH",
-        headers: { 
-          "Content-Type": "application/json",
-          "X-CSRF-Token": csrfToken || "",
-        },
-        body: JSON.stringify({ featureEnabled: !currentValue }),
-      });
+  useEffect(() => {
+    if (isAdmin) fetchGames();
+  }, [isAdmin, fetchGames]);
 
-      if (response.ok) {
-        // Update local state
-        setGames(
-          games.map((g) =>
-            g.slug === slug ? { ...g, featureEnabled: !currentValue } : g
-          )
-        );
-        showToast(`Game ${!currentValue ? "enabled" : "disabled"} successfully`, 3000, "success");
-      } else {
-        const errorData = await response.json();
-        showToast(errorData.error || "Failed to update game", 5000, "error");
+  // One reload for a burst of changes, so quick work doesn't hit the rate limit.
+  const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refreshSoon = useCallback(() => {
+    if (refreshTimer.current) clearTimeout(refreshTimer.current);
+    refreshTimer.current = setTimeout(fetchGames, 800);
+  }, [fetchGames]);
+
+  usePusherChannel(PUSHER_EVENTS.GAMES_UPDATED, refreshSoon);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    window.addEventListener("focus", refreshSoon);
+    return () => window.removeEventListener("focus", refreshSoon);
+  }, [isAdmin, refreshSoon]);
+
+  useEffect(
+    () => () => {
+      if (refreshTimer.current) clearTimeout(refreshTimer.current);
+    },
+    []
+  );
+
+  const setVisibility = async (game: Game, featureEnabled: boolean) => {
+    const { slug, title } = game;
+    setUpdating((current) => new Set(current).add(slug));
+    try {
+      if (!csrfToken) {
+        throw new Error("Security token not ready. Please try again.");
       }
-      
-      // Refresh UI
-      if (pathname === "/dashboard/games") {
-        router.refresh();
+      const response = await fetch(
+        `/api/games/${encodeURIComponent(slug)}/toggle-feature`,
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            "X-CSRF-Token": csrfToken,
+          },
+          body: JSON.stringify({ featureEnabled }),
+        }
+      );
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || "Failed to update game");
       }
+      setGames((current) =>
+        current.map((g) => (g.slug === slug ? { ...g, featureEnabled } : g))
+      );
+      showToast(
+        featureEnabled ? `${title} is public` : `${title} is hidden`,
+        featureEnabled ? 3000 : 8000,
+        "success",
+        featureEnabled
+          ? undefined
+          : { label: "Undo", onClick: () => setVisibility(game, true) }
+      );
     } catch (error) {
       safeLog.error("Error updating game:", error);
-      showToast("Failed to update game", 5000, "error");
+      showToast(
+        error instanceof Error ? error.message : "Failed to update game",
+        5000,
+        "error"
+      );
     } finally {
-      setUpdating(null);
+      setUpdating((current) => {
+        const next = new Set(current);
+        next.delete(slug);
+        return next;
+      });
     }
   };
 
-  const filteredGames = games.filter((game) => {
-    const matchesSearch =
-      game.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      game.slug.toLowerCase().includes(searchQuery.toLowerCase());
+  const changeVisibility = (game: Game, next: boolean) => {
+    const missing = next ? missingRequired(game) : [];
+    if (missing.length > 0) {
+      showToast(
+        `Add the ${missing.join(", ")} before making ${game.title} public.`,
+        5000,
+        "error"
+      );
+      return;
+    }
+    setVisibility(game, next);
+  };
 
-    if (showEnabledOnly) return matchesSearch && game.featureEnabled;
-    if (showDisabledOnly) return matchesSearch && !game.featureEnabled;
+  // The list only carries a few fields, so the form loads the whole game.
+  const openEditor = async (slug: string) => {
+    if (opening) return;
+    setOpening(slug);
+    try {
+      const response = await fetch(
+        `/api/admin/games/${encodeURIComponent(slug)}`,
+        { cache: "no-store" }
+      );
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.error || "Couldn't open this game");
+      }
+      setForm({ mode: "edit", game: data as FullGame });
+    } catch (error) {
+      safeLog.error("Error opening game:", error);
+      showToast(
+        error instanceof Error ? error.message : "Couldn't open this game",
+        5000,
+        "error"
+      );
+    } finally {
+      setOpening(null);
+    }
+  };
 
-    return matchesSearch;
-  });
+  const query = searchQuery.trim().toLowerCase();
+  const filteredGames = games.filter(
+    (game) =>
+      FILTERS[filter](game) &&
+      (game.title.toLowerCase().includes(query) ||
+        game.slug.toLowerCase().includes(query))
+  );
 
-  // Pagination
-  const totalPages = Math.ceil(filteredGames.length / gamesPerPage);
-  const indexOfLastGame = currentPage * gamesPerPage;
-  const indexOfFirstGame = indexOfLastGame - gamesPerPage;
-  const currentGames = filteredGames.slice(indexOfFirstGame, indexOfLastGame);
+  // Pagination. The page is capped, so a list that shrinks never shows blank.
+  const totalPages = Math.max(
+    1,
+    Math.ceil(filteredGames.length / GAMES_PER_PAGE)
+  );
+  const page = Math.min(currentPage, totalPages);
+  const firstIndex = (page - 1) * GAMES_PER_PAGE;
+  const currentGames = filteredGames.slice(
+    firstIndex,
+    firstIndex + GAMES_PER_PAGE
+  );
+  const listRef = useListMotion(page);
 
   // Reset to page 1 when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, showEnabledOnly, showDisabledOnly]);
+  }, [searchQuery, filter]);
 
   if (loading || status === "loading") {
     return (
-      <div className="container mx-auto px-4 py-8">
-        <div className="max-w-7xl mx-auto">
-          <div className="mb-6">
-            <div className="h-8 w-64 bg-[rgb(var(--bg-card-alt))] rounded animate-pulse mb-2" />
-            <div className="h-4 w-96 bg-[rgb(var(--bg-card-alt))] rounded animate-pulse" />
-          </div>
-          <ListSkeleton items={5} />
-        </div>
-      </div>
+      <DashboardPageSkeleton
+        title="Games Management"
+        subtitle="Add, edit and publish games"
+        counts={[
+          "Total",
+          "Enabled",
+          "Disabled",
+          "Missing info",
+          "With submissions",
+        ]}
+      />
     );
   }
 
-  const stats = {
-    total: games.length,
-    enabled: games.filter((g) => g.featureEnabled).length,
-    disabled: games.filter((g) => !g.featureEnabled).length,
-    withSubmissions: games.filter(
-      (g) => g.submissionCount && g.submissionCount > 0
-    ).length,
-  };
+  const count = (
+    label: string,
+    key: Filter,
+    tone?: "success" | "danger" | "warning"
+  ) => ({
+    label,
+    tone,
+    value: games.filter(FILTERS[key]).length,
+    active: filter === key,
+    onSelect: () => setFilter(filter === key ? "all" : key),
+  });
+
+  const filtering = Boolean(query) || filter !== "all";
+  const firstPageNumber = Math.max(1, Math.min(page - 3, totalPages - 6));
+  const pageNumbers = Array.from(
+    { length: Math.min(7, totalPages) },
+    (_, i) => firstPageNumber + i
+  );
 
   return (
     <div className="container mx-auto px-3 sm:px-4 py-4 sm:py-6 md:py-8">
       <div className="max-w-7xl mx-auto">
-          <DashboardPageHeader
-            title="Games Management"
-            subtitle="Enable or disable games for public visibility"
-          />
+        <DashboardPageHeader
+          title="Games Management"
+          subtitle="Add, edit and publish games"
+        />
 
-          <DashboardToolbar
-            filtersOpen={showFilters}
-            onToggleFilters={() => setShowFilters(!showFilters)}
-            filtersActive={showEnabledOnly || showDisabledOnly}
-            search={
-              <div className="relative">
-                <FaSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-[rgb(var(--text-muted))]" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search games..."
-                  className="w-full pl-10 pr-4 py-2.5 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-[rgb(var(--color-primary))] focus:outline-none"
-                />
-              </div>
-            }
-            filters={
-              <>
-                <button
-                  onClick={() => {
-                    setShowEnabledOnly(!showEnabledOnly);
-                    setShowDisabledOnly(false);
-                  }}
-                  className={`px-4 py-2 rounded-lg border ${
-                    showEnabledOnly
-                      ? "bg-[rgba(var(--color-success),0.12)] border-[rgba(var(--color-success),0.4)] text-success"
-                      : "bg-[rgb(var(--bg-card-alt))] border-[rgb(var(--border-color))] text-[rgb(var(--text-secondary))]"
-                  }`}
-                >
-                  Enabled
-                </button>
-                <button
-                  onClick={() => {
-                    setShowDisabledOnly(!showDisabledOnly);
-                    setShowEnabledOnly(false);
-                  }}
-                  className={`px-4 py-2 rounded-lg border ${
-                    showDisabledOnly
-                      ? "bg-[rgba(var(--color-danger),0.12)] border-[rgba(var(--color-danger),0.4)] text-danger"
-                      : "bg-[rgb(var(--bg-card-alt))] border-[rgb(var(--border-color))] text-[rgb(var(--text-secondary))]"
-                  }`}
-                >
-                  Disabled
-                </button>
-              </>
-            }
-            chips={
-              searchQuery || showEnabledOnly || showDisabledOnly ? (
-                <>
-                  {searchQuery && (
-                    <FilterChip
-                      label={`Search: ${searchQuery}`}
-                      onClear={() => setSearchQuery("")}
-                    />
-                  )}
-                  {showEnabledOnly && (
-                    <FilterChip
-                      label="Enabled only"
-                      onClear={() => setShowEnabledOnly(false)}
-                    />
-                  )}
-                  {showDisabledOnly && (
-                    <FilterChip
-                      label="Disabled only"
-                      onClear={() => setShowDisabledOnly(false)}
-                    />
-                  )}
-                </>
-              ) : undefined
-            }
-          />
-
-          <QueueCounts
-            items={[
-              { label: "Total", value: stats.total },
-              { label: "Enabled", value: stats.enabled, tone: "success" },
-              { label: "Disabled", value: stats.disabled, tone: "danger" },
-              {
-                label: "With submissions",
-                value: stats.withSubmissions,
-                tone: "warning",
-                description:
-                  "Games that currently have pending community submissions waiting for review.",
-              },
-            ]}
-          />
-
-          {/* Games List */}
-          {filteredGames.length === 0 ? (
-            <DashboardEmptyState
-              title={
-                searchQuery || showEnabledOnly || showDisabledOnly
-                  ? "No games match the current filters."
-                  : "No games found"
-              }
-              onClearFilters={
-                searchQuery || showEnabledOnly || showDisabledOnly
-                  ? () => {
-                      setSearchQuery("");
-                      setShowEnabledOnly(false);
-                      setShowDisabledOnly(false);
-                    }
-                  : undefined
-              }
+        <div className="dashboard-surface p-3 sm:p-4 mb-5 flex flex-col sm:flex-row gap-3">
+          <div className="relative flex-1 min-w-0">
+            <FaSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-[rgb(var(--text-muted))]" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search games..."
+              aria-label="Search games"
+              className="w-full min-h-[44px] pl-10 pr-4 py-2.5 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-[rgb(var(--color-primary))] focus:outline-none"
             />
-          ) : (
-            <>
-              <div className="dashboard-inbox">
-                {currentGames.map((game) => (
+          </div>
+          <button
+            type="button"
+            onClick={() => setForm({ mode: "add", game: NEW_GAME })}
+            className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-olive px-4 text-sm font-medium text-white hover:bg-olive-hover"
+          >
+            <FaPlus aria-hidden />
+            Add game
+          </button>
+        </div>
+
+        <QueueCounts
+          items={[
+            count("Total", "all"),
+            count("Enabled", "enabled", "success"),
+            count("Disabled", "disabled", "danger"),
+            count("Missing info", "missing", "warning"),
+            count("With submissions", "submissions", "warning"),
+          ]}
+        />
+
+        {loadError && games.length > 0 && (
+          <div
+            role="alert"
+            className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[rgba(var(--color-danger),0.4)] bg-[rgba(var(--color-danger),0.1)] p-3"
+          >
+            <p className="text-sm text-[rgb(var(--text-primary))]">
+              Couldn&apos;t refresh, so this may be out of date. {loadError}
+            </p>
+            <button
+              type="button"
+              onClick={fetchGames}
+              className="min-h-[44px] rounded-lg border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card-alt))] px-4 text-sm font-medium text-[rgb(var(--text-primary))]"
+            >
+              Try again
+            </button>
+          </div>
+        )}
+
+        {/* Games List */}
+        {loadError && games.length === 0 ? (
+          <DashboardEmptyState
+            title="Couldn't load the games"
+            description={loadError}
+            onClearFilters={fetchGames}
+            clearLabel="Try again"
+          />
+        ) : filteredGames.length === 0 ? (
+          <DashboardEmptyState
+            title={
+              filtering ? "No games match the current filters." : "No games found"
+            }
+            onClearFilters={
+              filtering
+                ? () => {
+                    setSearchQuery("");
+                    setFilter("all");
+                  }
+                : undefined
+            }
+          />
+        ) : (
+          <>
+            <div ref={listRef} className={`dashboard-inbox ${entrance}`}>
+              {currentGames.map((game) => {
+                const required = missingRequired(game);
+                const recommended = missingRecommended(game);
+                return (
                   <div
                     key={game.slug}
-                    className="dashboard-inbox-row flex flex-col md:flex-row md:items-center md:justify-between gap-3"
+                    data-flip={game.slug}
+                    className="dashboard-inbox-row flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4"
                   >
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-start gap-2 mb-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         {game.featureEnabled ? (
                           <Link
                             href={`/games/${game.slug}`}
-                            className="min-w-0 flex-1 font-medium text-[rgb(var(--text-primary))] hover:text-[rgb(var(--color-primary))] break-words"
+                            className="min-w-0 font-medium text-[rgb(var(--text-primary))] hover:text-link break-words"
                           >
                             {game.title}
                           </Link>
                         ) : (
                           <button
-                            onClick={() => setSelectedDisabledGame(game)}
-                            className="min-w-0 flex-1 font-medium text-[rgb(var(--text-primary))] hover:text-[rgb(var(--color-primary))] break-words text-left"
+                            type="button"
+                            onClick={() => openEditor(game.slug)}
+                            className="min-w-0 font-medium text-[rgb(var(--text-primary))] hover:text-link break-words text-left"
                           >
                             {game.title}
                           </button>
                         )}
-                        <div className="shrink-0 pt-0.5">
-                          <StatusPill
-                            status={game.featureEnabled ? "enabled" : "disabled"}
-                          />
-                        </div>
-                      </div>
-                      {(!hasMinimumFields(game) && !game.featureEnabled) ||
-                      (game.submissionCount ?? 0) > 0 ? (
-                        <div className="flex flex-wrap gap-2 mb-1">
-                          {!hasMinimumFields(game) && !game.featureEnabled && (
-                            <span className="status-pill status-pill-neutral">
-                              Missing info
-                            </span>
-                          )}
-                          {(game.submissionCount ?? 0) > 0 && (
-                            <Link
-                              href={`/dashboard/game-submissions?game=${game.slug}`}
-                              className="status-pill status-pill-pending hover:border-[rgb(var(--color-primary))]"
-                            >
-                              {game.submissionCount} submission
-                              {game.submissionCount !== 1 ? "s" : ""}
-                            </Link>
-                          )}
-                        </div>
-                      ) : null}
-                      <div className="text-xs text-[rgb(var(--text-muted))] space-x-2 sm:space-x-3 flex flex-wrap">
-                        <span>{game.slug}</span>
-                        <span>{game.activationType}</span>
-                        <span>
-                          {game.status.charAt(0).toUpperCase() +
-                            game.status.slice(1)}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="flex gap-2 flex-shrink-0">
-                      <button
-                        onClick={() =>
-                          toggleFeatureEnabled(game.slug, game.featureEnabled)
-                        }
-                        disabled={updating === game.slug}
-                        className={`inline-flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-medium ${
-                          game.featureEnabled
-                            ? "bg-[rgb(var(--color-danger))] hover:opacity-90 text-white"
-                            : "bg-[rgb(var(--color-success))] hover:opacity-90 text-white"
-                        } disabled:opacity-50 disabled:cursor-not-allowed`}
-                      >
-                        {updating === game.slug ? (
-                          "Updating..."
-                        ) : game.featureEnabled ? (
-                          <>
-                            <FaToggleOff />
-                            Disable
-                          </>
-                        ) : (
-                          <>
-                            <FaToggleOn />
-                            Enable
-                          </>
+                        {(game.submissionCount ?? 0) > 0 && (
+                          <Link
+                            href={`/dashboard/game-submissions?game=${game.slug}`}
+                            className="status-pill status-pill-pending hover:border-[rgb(var(--color-primary))]"
+                          >
+                            {game.submissionCount} submission
+                            {game.submissionCount !== 1 ? "s" : ""}
+                          </Link>
                         )}
+                      </div>
+                      <p className="mt-1 text-xs text-[rgb(var(--text-muted))]">
+                        {game.activationType} · Support: {game.status}
+                      </p>
+                      {required.length > 0 ? (
+                        <p className="mt-1 text-xs text-warning">
+                          Needs {required.join(", ")}
+                        </p>
+                      ) : recommended.length > 0 ? (
+                        <p className="mt-1 text-xs text-[rgb(var(--text-muted))]">
+                          Missing {recommended.join(", ")}
+                        </p>
+                      ) : null}
+                    </div>
+                    <div className="flex flex-shrink-0 items-center justify-between sm:justify-end gap-3">
+                      <button
+                        type="button"
+                        onClick={() => openEditor(game.slug)}
+                        // Not `disabled`, which would drop focus and leave the
+                        // form nowhere to return it to.
+                        aria-busy={opening === game.slug}
+                        aria-label={`Edit ${game.title}`}
+                        className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-[rgb(var(--border-color))] px-3 text-sm text-[rgb(var(--text-secondary))] hover:border-[rgb(var(--color-primary))] hover:text-[rgb(var(--text-primary))] aria-busy:opacity-60"
+                      >
+                        <FaPen size={11} aria-hidden />
+                        {opening === game.slug ? "Opening..." : "Edit"}
                       </button>
+                      <VisibilitySwitch
+                        name={game.title}
+                        on={game.featureEnabled}
+                        busy={updating.has(game.slug)}
+                        onChange={(next) => changeVisibility(game, next)}
+                      />
                     </div>
                   </div>
-                ))}
+                );
+              })}
+            </div>
+
+            {/* Pagination */}
+            <div className="mt-6 flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div className="text-sm text-[rgb(var(--text-secondary))]">
+                Showing {firstIndex + 1} to{" "}
+                {Math.min(firstIndex + GAMES_PER_PAGE, filteredGames.length)} of{" "}
+                {filteredGames.length} games
               </div>
-
-              {/* Pagination */}
               {totalPages > 1 && (
-                <div className="mt-6 flex flex-col sm:flex-row items-center justify-between gap-4">
-                  <div className="text-sm text-[rgb(var(--text-secondary))]">
-                    Showing {indexOfFirstGame + 1} to{" "}
-                    {Math.min(indexOfLastGame, filteredGames.length)} of{" "}
-                    {filteredGames.length} games
+                <nav className="flex items-center gap-1" aria-label="Pages">
+                  <button
+                    type="button"
+                    onClick={() => setCurrentPage(page - 1)}
+                    disabled={page === 1}
+                    className={`${PAGE_BUTTON} flex items-center justify-center bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))]`}
+                    aria-label="Previous page"
+                  >
+                    <FaChevronLeft />
+                  </button>
+                  <span className="sm:hidden px-3 text-sm text-[rgb(var(--text-secondary))]">
+                    Page {page} of {totalPages}
+                  </span>
+                  <div className="hidden sm:flex gap-1">
+                    {pageNumbers.map((number) => (
+                      <button
+                        key={number}
+                        type="button"
+                        onClick={() => setCurrentPage(number)}
+                        aria-current={page === number ? "page" : undefined}
+                        className={`${PAGE_BUTTON} ${
+                          page === number
+                            ? "bg-olive text-white"
+                            : "bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-secondary))]"
+                        }`}
+                      >
+                        {number}
+                      </button>
+                    ))}
                   </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() =>
-                        setCurrentPage((prev) => Math.max(1, prev - 1))
-                      }
-                      disabled={currentPage === 1}
-                      className="p-2 rounded-lg bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] hover:bg-[rgb(var(--bg-card))] disabled:opacity-50 disabled:cursor-not-allowed transition-colors border border-[rgb(var(--border-color))]"
-                      aria-label="Previous page"
-                    >
-                      <FaChevronLeft />
-                    </button>
-                    <div className="flex gap-1">
-                      {Array.from(
-                        { length: Math.min(7, totalPages) },
-                        (_, i) => {
-                          let pageNum: number;
-                          if (totalPages <= 7) {
-                            pageNum = i + 1;
-                          } else if (currentPage <= 4) {
-                            pageNum = i + 1;
-                          } else if (currentPage >= totalPages - 3) {
-                            pageNum = totalPages - 6 + i;
-                          } else {
-                            pageNum = currentPage - 3 + i;
-                          }
-                          return (
-                            <button
-                              key={pageNum}
-                              onClick={() => setCurrentPage(pageNum)}
-                              className={`w-8 h-8 rounded-lg text-sm font-medium transition-colors ${
-                                currentPage === pageNum
-                                  ? "bg-[#107c10] text-white"
-                                  : "bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-secondary))] hover:bg-[rgb(var(--bg-card))]"
-                              }`}
-                            >
-                              {pageNum}
-                            </button>
-                          );
-                        }
-                      )}
-                    </div>
-                    <button
-                      onClick={() =>
-                        setCurrentPage((prev) => Math.min(totalPages, prev + 1))
-                      }
-                      disabled={currentPage === totalPages}
-                      className="p-2 rounded-lg bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] hover:bg-[rgb(var(--bg-card))] disabled:opacity-50 disabled:cursor-not-allowed transition-colors border border-[rgb(var(--border-color))]"
-                      aria-label="Next page"
-                    >
-                      <FaChevronRight />
-                    </button>
-                  </div>
-                </div>
+                  <button
+                    type="button"
+                    onClick={() => setCurrentPage(page + 1)}
+                    disabled={page === totalPages}
+                    className={`${PAGE_BUTTON} flex items-center justify-center bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))]`}
+                    aria-label="Next page"
+                  >
+                    <FaChevronRight />
+                  </button>
+                </nav>
               )}
-            </>
-          )}
+            </div>
+          </>
+        )}
 
-          <p className="mt-6 text-sm text-[rgb(var(--text-muted))]">
-            Enabled games are listed publicly. Disabled games show a prompt for
-            community details instead.
-          </p>
+        <p className="mt-6 text-sm text-[rgb(var(--text-muted))]">
+          Public games are listed for everyone. Hidden games show a prompt for
+          community details instead. Press and hold a switch to hide a game.
+        </p>
       </div>
 
-      {/* Disabled Game Prompt Modal */}
-      {selectedDisabledGame && (
-        <DisabledGamePrompt
-          gameTitle={selectedDisabledGame.title}
-          gameSlug={selectedDisabledGame.slug}
-          onClose={() => setSelectedDisabledGame(null)}
-          onAddDetails={() => {
-            setShowAddDetailsModal(true);
-          }}
-        />
-      )}
-
-      {/* Add Game Details Modal */}
-      {showAddDetailsModal && selectedDisabledGame && session && (
+      {form && session && (
         <AddGameDetailsModal
-          game={{
-            id: selectedDisabledGame.id || selectedDisabledGame.slug,
-            slug: selectedDisabledGame.slug,
-            title: selectedDisabledGame.title,
-            activationType: selectedDisabledGame.activationType as
-              | "Legacy (5x5)"
-              | "Legacy (Per-Title)"
-              | "SSA",
-            status: selectedDisabledGame.status,
-            description: selectedDisabledGame.description || "",
-            releaseDate: selectedDisabledGame.releaseDate || "",
-            developer: selectedDisabledGame.developer || "",
-            publisher: selectedDisabledGame.publisher || "",
-            genres: selectedDisabledGame.genres || [],
-            platforms: selectedDisabledGame.platforms || [],
-            imageUrl: selectedDisabledGame.imageUrl,
-            featureEnabled: selectedDisabledGame.featureEnabled,
-          }}
-          onClose={() => {
-            setShowAddDetailsModal(false);
-            setSelectedDisabledGame(null);
-          }}
-          onSubmit={() => {
-            setShowAddDetailsModal(false);
-            setSelectedDisabledGame(null);
-            // Optionally refresh the games list
-            fetchGames();
-          }}
+          key={form.game.slug || "new"}
+          mode={form.mode}
+          game={form.game}
+          onClose={() => setForm(null)}
+          onSubmit={fetchGames}
           userId={session.user.id || ""}
           userName={session.user.name || "Anonymous"}
         />

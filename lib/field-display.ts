@@ -72,6 +72,11 @@ export function getFieldDisplayName(field: string): string {
   const fieldDisplayMap: Record<string, string> = {
     gameSubmission: "Game submission",
     faqSubmission: "FAQ submission",
+    gameAdded: "Game added",
+    gamePublished: "Game published",
+    gameVisibility: "Game enabled",
+    faq: "FAQ",
+    faqOrder: "FAQ order",
     imageUrl: "Box Art / Cover Image URL",
     additionalDRM: "Additional DRM",
     discordLink: "Discord Link",

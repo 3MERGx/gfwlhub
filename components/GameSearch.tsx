@@ -41,6 +41,7 @@ export default function GameSearch({
 }: GameSearchProps) {
   const router = useRouter();
   const containerRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [games, setGames] = useState<Game[]>([]);
   const [open, setOpen] = useState(false);
@@ -102,6 +103,8 @@ export default function GameSearch({
     const trimmed = value.trim();
     onNavigate?.();
     setOpen(false);
+    if (expands) setQuery("");
+    inputRef.current?.blur();
     router.push(
       trimmed
         ? `/supported-games?q=${encodeURIComponent(trimmed)}`
@@ -111,7 +114,8 @@ export default function GameSearch({
 
   const selectGame = (game: Game) => {
     setOpen(false);
-    setQuery(game.title);
+    setQuery(expands ? "" : game.title);
+    inputRef.current?.blur();
     onNavigate?.();
     if (game.featureEnabled) {
       router.push(`/games/${game.slug}`);
@@ -148,27 +152,47 @@ export default function GameSearch({
           : (index - 1 + matches.length) % matches.length
       );
     } else if (event.key === "Escape") {
+      if (!open && expands) inputRef.current?.blur();
       setOpen(false);
     }
   };
 
   const isHeader = variant === "header";
   const listId = `${id}-results`;
+  // The desktop header search is only an icon until it is clicked or focused.
+  // It opens over its neighbours, so the navigation doesn't shift.
+  const expands = isHeader && !fullWidth;
 
   return (
-    <div ref={containerRef} className={`relative min-w-0 ${className}`}>
+    <div
+      ref={containerRef}
+      className={`relative min-w-0 ${expands ? "h-9 w-9" : ""} ${className}`}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+    >
+      <div
+        className={
+          expands
+            ? `absolute right-0 top-0 transition-[width] duration-200 ease-out motion-reduce:transition-none ${open && matches.length > 0 ? "w-72" : "w-9 focus-within:w-72"}`
+            : "contents"
+        }
+      >
       <form onSubmit={handleSubmit} role="search">
         <label htmlFor={id} className="sr-only">
           Search games
         </label>
         <FaSearch
-          className={`absolute left-3 top-1/2 -translate-y-1/2 ${
-            isHeader ? "text-white/70" : "text-[#107c10]"
+          className={`pointer-events-none absolute top-1/2 -translate-y-1/2 ${
+            isHeader
+              ? `text-nav-fg ${expands ? "left-[11px]" : "left-3"}`
+              : "left-3 text-[rgb(var(--text-muted))]"
           }`}
           size={isHeader ? 14 : 18}
           aria-hidden
         />
         <input
+          ref={inputRef}
           id={id}
           type="search"
           value={query}
@@ -181,6 +205,7 @@ export default function GameSearch({
             if (matches.length > 0) setOpen(true);
           }}
           onKeyDown={handleKeyDown}
+          title={expands ? "Search games" : undefined}
           placeholder={isHeader ? "Search games..." : "Search for your game..."}
           autoComplete="off"
           role="combobox"
@@ -193,9 +218,11 @@ export default function GameSearch({
               : undefined
           }
           className={
-            isHeader
-              ? "w-full max-w-full rounded-md border border-white/30 bg-white/10 py-1.5 pl-9 pr-3 text-base xl:text-sm text-white placeholder:text-white/70 focus:outline-none focus:ring-2 focus:ring-white"
-              : "w-full rounded-lg border-0 bg-white py-3.5 pl-12 pr-4 text-neutral-900 caret-neutral-900 placeholder:text-neutral-500 shadow-lg focus:outline-none focus:ring-2 focus:ring-white [color-scheme:light]"
+            expands
+              ? "h-9 w-full cursor-pointer rounded-md border border-transparent bg-transparent py-1.5 pl-9 pr-0 text-sm text-transparent placeholder:text-transparent [color-scheme:dark] hover:bg-nav-fg/10 focus:cursor-text focus:border-nav-fg/40 focus:bg-nav focus:pr-3 focus:text-nav-fg focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-nav-fg focus:placeholder:text-nav-fg/80 not-focus:[&::-webkit-search-cancel-button]:hidden"
+              : isHeader
+                ? "h-9 w-full max-w-full rounded-md border border-nav-fg/40 bg-nav-fg/10 py-1.5 pl-9 pr-3 text-base text-nav-fg placeholder:text-nav-fg/80 [color-scheme:dark] focus:outline-none focus:ring-2 focus:ring-nav-fg"
+                : "w-full rounded-lg border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-primary))] py-3.5 pl-12 pr-4 text-[rgb(var(--text-primary))] placeholder:text-[rgb(var(--text-muted))] shadow-sm focus:outline-none focus:ring-2 focus:ring-olive"
           }
         />
       </form>
@@ -204,10 +231,9 @@ export default function GameSearch({
         <ul
           id={listId}
           role="listbox"
+          onMouseDown={(event) => event.preventDefault()}
           className={`absolute z-[60] mt-1 max-h-80 overflow-x-hidden overflow-y-auto rounded-lg border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card))] py-1 shadow-xl ${
-            isHeader && !fullWidth
-              ? "right-0 w-[min(18rem,calc(100vw-2rem))]"
-              : "left-0 right-0 w-full min-w-0 max-w-full text-left"
+            expands ? "left-0 right-0" : "left-0 right-0 w-full min-w-0 max-w-full text-left"
           }`}
         >
           {matches.map((game, index) => {
@@ -221,7 +247,7 @@ export default function GameSearch({
                   aria-selected={highlighted}
                   className={`flex w-full min-w-0 max-w-full items-center gap-2.5 overflow-hidden px-3 py-2 text-left ${
                     highlighted
-                      ? "bg-[#107c10]/15"
+                      ? "bg-olive/15"
                       : "hover:bg-[rgb(var(--bg-card-alt))]"
                   }`}
                   onMouseEnter={() => setHighlightIndex(index)}
@@ -248,6 +274,7 @@ export default function GameSearch({
           })}
         </ul>
       )}
+      </div>
     </div>
   );
 }

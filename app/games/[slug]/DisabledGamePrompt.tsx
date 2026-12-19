@@ -148,7 +148,7 @@ export default function DisabledGamePrompt({
   const isAdmin = session?.user?.role === "admin";
 
   return (
-    <div className="fixed inset-0 bg-black/40 dark:bg-black/80 flex items-center justify-center z-50 p-4">
+    <div className="fixed inset-0 modal-scrim flex items-center justify-center z-50 p-4">
       <div className="bg-[rgb(var(--bg-card))] rounded-lg max-w-md w-full border border-[rgb(var(--border-color))] animate-fade-in">
         <div className="p-6">
           {/* Header */}
@@ -288,14 +288,14 @@ export default function DisabledGamePrompt({
                           setShowModal(false);
                           onAddDetails();
                         }}
-                        className="inline-flex items-center gap-2 bg-[#107c10] hover:bg-[#0d6b0d] text-white font-semibold py-2 px-4 rounded-lg transition-colors text-sm"
+                        className="inline-flex items-center gap-2 bg-olive hover:bg-olive-hover text-white font-semibold py-2 px-4 rounded-lg transition-colors text-sm"
                       >
                         Add Game Details
                       </button>
                     ) : (
                       <Link
                         href={`/games/${gameSlug}`}
-                        className="inline-flex items-center gap-2 bg-[#107c10] hover:bg-[#0d6b0d] text-white font-semibold py-2 px-4 rounded-lg transition-colors text-sm"
+                        className="inline-flex items-center gap-2 bg-olive hover:bg-olive-hover text-white font-semibold py-2 px-4 rounded-lg transition-colors text-sm"
                         onClick={(e) => {
                           e.stopPropagation();
                           setShowModal(false);
@@ -316,7 +316,7 @@ export default function DisabledGamePrompt({
               <button
                 onClick={handlePublishClick}
                 disabled={isPublishing}
-                className="w-full bg-[#107c10] hover:bg-[#0e6b0e] text-white font-semibold py-2.5 px-4 rounded-lg transition-colors text-sm flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="w-full bg-olive hover:bg-olive-hover text-white font-semibold py-2.5 px-4 rounded-lg transition-colors text-sm flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {isPublishing ? (
                   <>
@@ -347,7 +347,7 @@ export default function DisabledGamePrompt({
                     const callbackUrl = encodeURIComponent(pathname);
                     router.push(`/auth/signin?callbackUrl=${callbackUrl}`);
                   }}
-                  className="flex-1 bg-[#107c10] hover:bg-[#0d6b0d] text-white font-semibold py-2.5 px-4 rounded-lg transition-colors text-center text-sm"
+                  className="flex-1 bg-olive hover:bg-olive-hover text-white font-semibold py-2.5 px-4 rounded-lg transition-colors text-center text-sm"
                 >
                   Sign In to Help
                 </button>

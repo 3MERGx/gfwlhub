@@ -1,17 +1,18 @@
 /**
- * Leaderboard-specific types (contributors ranked by approval rate and submissions).
+ * Leaderboard-specific types (contributors ranked by approved submissions).
  */
 
 export interface LeaderboardUser {
   id: string;
   name: string;
   avatar: string | null;
-  role: "user" | "reviewer" | "admin";
+  role: "user" | "openlive" | "reviewer" | "admin";
   submissionsCount: number;
   approvedCount: number;
   rejectedCount: number;
   reviewedCount: number;
   approvalRate: number;
+  supersededCount: number;
   rank: number;
 }
 

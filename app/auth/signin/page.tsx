@@ -6,8 +6,6 @@ import {
   FaGithub,
   FaDiscord,
   FaShieldAlt,
-  FaUsers,
-  FaEdit,
   FaClock,
   FaCheckCircle,
   FaInfoCircle,
@@ -15,6 +13,7 @@ import {
 import { useState, useEffect, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
+import BackLink from "@/components/BackLink";
 import { safeLog } from "@/lib/security";
 
 function SignInContent() {
@@ -228,8 +227,8 @@ function SignInContent() {
   // Show loading state while checking authentication
   if (status === "loading") {
     return (
-      <div className="min-h-[calc(100vh-4rem)] flex items-center justify-center px-4 py-12 bg-gradient-to-br from-[#0a0a0a] via-[#121212] to-[#1a1a1a]">
-        <div className="text-white">Loading...</div>
+      <div className="min-h-[calc(100vh-4rem)] flex items-center justify-center px-4 py-12 bg-[rgb(var(--bg-primary))]">
+        <div className="text-[rgb(var(--text-primary))]">Loading...</div>
       </div>
     );
   }
@@ -237,24 +236,24 @@ function SignInContent() {
   // If already authenticated, show message while redirecting
   if (status === "authenticated" && session) {
     return (
-      <div className="min-h-[calc(100vh-4rem)] flex items-center justify-center px-4 py-12 bg-gradient-to-br from-[#0a0a0a] via-[#121212] to-[#1a1a1a]">
-        <div className="max-w-md w-full bg-[#1e1e1e] p-8 rounded-2xl border border-[#107c10]/50 shadow-2xl text-center">
-          <div className="inline-block p-3 bg-[#107c10] rounded-full mb-4 animate-pulse">
+      <div className="min-h-[calc(100vh-4rem)] flex items-center justify-center px-4 py-12 bg-[rgb(var(--bg-primary))]">
+        <div className="max-w-md w-full bg-[rgb(var(--bg-card))] p-8 rounded-2xl border border-link/50 shadow-2xl text-center">
+          <div className="inline-block p-3 bg-olive rounded-full mb-4">
             <FaCheckCircle className="text-white" size={32} />
           </div>
-          <h2 className="text-2xl font-bold text-white mb-2">
+          <h2 className="text-2xl font-bold text-[rgb(var(--text-primary))] mb-2">
             Already Signed In
           </h2>
-          <div className="mb-4 p-3 bg-[#107c10]/10 border border-[#107c10]/30 rounded-lg">
-            <p className="text-white font-medium">
+          <div className="mb-4 p-3 bg-olive/10 border border-link/30 rounded-lg">
+            <p className="text-[rgb(var(--text-primary))] font-medium">
               {session.user?.name || session.user?.email}
             </p>
           </div>
           <div className="mb-6 space-y-2">
-            <p className="text-gray-300">
+            <p className="text-[rgb(var(--text-secondary))]">
               You&apos;re already signed in. Redirecting you...
             </p>
-            <div className="flex items-center justify-center gap-2 text-gray-400 text-sm">
+            <div className="flex items-center justify-center gap-2 text-[rgb(var(--text-muted))] text-sm">
               <FaInfoCircle size={14} />
               <span>
                 To sign in with a different provider, please sign out first.
@@ -263,7 +262,7 @@ function SignInContent() {
           </div>
           <Link
             href={callbackUrl}
-            className="inline-block px-6 py-3 bg-[#107c10] hover:bg-[#0d6b0d] text-white font-medium rounded-xl transition-colors"
+            className="inline-block px-6 py-3 bg-olive hover:bg-olive-hover text-white font-medium rounded-xl transition-colors"
           >
             Continue Now
           </Link>
@@ -342,61 +341,20 @@ function SignInContent() {
             </p>
           </div>
 
-          <div className="space-y-6">
-            <div className="flex items-start gap-4">
-              <div className="flex-shrink-0 w-12 h-12 bg-[#107c10] rounded-lg flex items-center justify-center">
-                <FaEdit className="text-white" size={24} />
-              </div>
-              <div>
-                <h3 className="text-[rgb(var(--text-primary))] font-semibold text-lg mb-1">
-                  Submit Corrections
-                </h3>
-                <p className="text-[rgb(var(--text-secondary))] text-sm">
-                  Help us maintain accurate game information by submitting
-                  corrections and updates.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-4">
-              <div className="flex-shrink-0 w-12 h-12 bg-[#107c10] rounded-lg flex items-center justify-center">
-                <FaUsers className="text-white" size={24} />
-              </div>
-              <div>
-                <h3 className="text-[rgb(var(--text-primary))] font-semibold text-lg mb-1">
-                  Community Driven
-                </h3>
-                <p className="text-[rgb(var(--text-secondary))] text-sm">
-                  Join a community of passionate gamers preserving classic GFWL
-                  titles.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-4">
-              <div className="flex-shrink-0 w-12 h-12 bg-[#107c10] rounded-lg flex items-center justify-center">
-                <FaShieldAlt className="text-white" size={24} />
-              </div>
-              <div>
-                <h3 className="text-[rgb(var(--text-primary))] font-semibold text-lg mb-1">
-                  Secure & Private
-                </h3>
-                <p className="text-[rgb(var(--text-secondary))] text-sm">
-                  We use secure OAuth authentication and never store your
-                  passwords.
-                </p>
-              </div>
-            </div>
-          </div>
+          <ul className="space-y-3 list-disc pl-5 text-[rgb(var(--text-secondary))]">
+            <li>Submit corrections and updates so game information stays accurate.</li>
+            <li>Work with other players to preserve classic GFWL titles.</li>
+            <li>Sign in with OAuth. We never store your passwords.</li>
+          </ul>
 
           <div className="pt-4 border-t border-[rgb(var(--border-color))]">
             <p className="text-[rgb(var(--text-muted))] text-sm">
               Need help?{" "}
               <Link
                 href="/contact"
-                className="text-[#107c10] hover:text-[#0d6b0d] transition-colors"
+                className="text-link hover:text-link-hover transition-colors"
               >
-                Game communities
+                Communities
               </Link>
             </p>
           </div>
@@ -407,7 +365,7 @@ function SignInContent() {
           <div className="bg-[rgb(var(--bg-card))] p-8 rounded-2xl border border-[rgb(var(--border-color))] shadow-2xl">
             {/* Header */}
             <div className="text-center mb-8">
-              <div className="inline-block p-3 bg-[#107c10] rounded-full mb-4">
+              <div className="inline-block p-3 bg-olive rounded-full mb-4">
                 <FaShieldAlt className="text-white" size={32} />
               </div>
               <h2 className="text-3xl font-bold text-[rgb(var(--text-primary))] mb-2">
@@ -424,12 +382,13 @@ function SignInContent() {
               <button
                 onClick={() => handleSignIn("google")}
                 disabled={isLoading !== null}
-                className={`w-full flex items-center justify-center gap-3 bg-white hover:bg-gray-100 text-gray-900 font-medium py-3.5 px-4 rounded-xl transition-all transform hover:scale-[1.02] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100 shadow-lg relative ${
-                  lastUsedProvider === "google" ? "ring-2 ring-[#107c10]" : ""
+                aria-busy={isLoading === "google"}
+                className={`w-full flex items-center justify-center gap-3 bg-white hover:bg-gray-100 text-gray-900 font-medium py-3.5 px-4 rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed btn-layered relative ${
+                  lastUsedProvider === "google" ? "ring-2 ring-link" : ""
                 }`}
               >
                 {lastUsedProvider === "google" && (
-                  <div className="absolute -top-2 -right-2 bg-[#107c10] text-white text-xs px-2 py-0.5 rounded-full flex items-center gap-1">
+                  <div className="absolute -top-2 -right-2 bg-olive text-white text-xs px-2 py-0.5 rounded-full flex items-center gap-1">
                     <FaClock size={10} />
                     <span>Last Used</span>
                   </div>
@@ -446,12 +405,13 @@ function SignInContent() {
               <button
                 onClick={() => handleSignIn("discord")}
                 disabled={isLoading !== null}
-                className={`w-full flex items-center justify-center gap-3 bg-[#5865F2] hover:bg-[#4752C4] text-white font-medium py-3.5 px-4 rounded-xl transition-all transform hover:scale-[1.02] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100 shadow-lg relative ${
-                  lastUsedProvider === "discord" ? "ring-2 ring-[#107c10]" : ""
+                aria-busy={isLoading === "discord"}
+                className={`w-full flex items-center justify-center gap-3 bg-[#5865F2] hover:bg-[#4752C4] text-white font-medium py-3.5 px-4 rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed btn-layered relative ${
+                  lastUsedProvider === "discord" ? "ring-2 ring-link" : ""
                 }`}
               >
                 {lastUsedProvider === "discord" && (
-                  <div className="absolute -top-2 -right-2 bg-[#107c10] text-white text-xs px-2 py-0.5 rounded-full flex items-center gap-1">
+                  <div className="absolute -top-2 -right-2 bg-olive text-white text-xs px-2 py-0.5 rounded-full flex items-center gap-1">
                     <FaClock size={10} />
                     <span>Last Used</span>
                   </div>
@@ -468,12 +428,13 @@ function SignInContent() {
               <button
                 onClick={() => handleSignIn("github")}
                 disabled={isLoading !== null}
-                className={`w-full flex items-center justify-center gap-3 bg-gray-900 hover:bg-gray-800 text-white font-medium py-3.5 px-4 rounded-xl transition-all transform hover:scale-[1.02] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100 shadow-lg border border-gray-700 relative ${
-                  lastUsedProvider === "github" ? "ring-2 ring-[#107c10]" : ""
+                aria-busy={isLoading === "github"}
+                className={`w-full flex items-center justify-center gap-3 bg-gray-900 hover:bg-gray-800 text-white font-medium py-3.5 px-4 rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed btn-layered border border-gray-700 relative ${
+                  lastUsedProvider === "github" ? "ring-2 ring-link" : ""
                 }`}
               >
                 {lastUsedProvider === "github" && (
-                  <div className="absolute -top-2 -right-2 bg-[#107c10] text-white text-xs px-2 py-0.5 rounded-full flex items-center gap-1">
+                  <div className="absolute -top-2 -right-2 bg-olive text-white text-xs px-2 py-0.5 rounded-full flex items-center gap-1">
                     <FaClock size={10} />
                     <span>Last Used</span>
                   </div>
@@ -488,7 +449,7 @@ function SignInContent() {
             </div>
 
             {/* First-time / account info */}
-            <div className="mt-8 p-4 bg-gradient-to-br from-[#107c10]/10 to-[#0d6b0d]/10 border border-[#107c10]/30 rounded-xl">
+            <div className="mt-8 p-4 bg-gradient-to-br from-olive/10 to-olive-hover/10 border border-link/30 rounded-xl">
               <p className="text-[rgb(var(--text-secondary))] text-sm text-center leading-relaxed">
                 First sign-in creates an account from your provider&apos;s name,
                 avatar, and email. Your public profile shows name and avatar
@@ -496,31 +457,15 @@ function SignInContent() {
               </p>
             </div>
 
-            {/* Mobile marketing content */}
-            <div className="md:hidden mt-6 pt-6 border-t border-[rgb(var(--border-color))] space-y-4">
-              <div className="flex items-center gap-3">
-                <FaEdit className="text-[#107c10]" size={20} />
-                <p className="text-[rgb(var(--text-secondary))] text-sm">
-                  Submit corrections and help the community
-                </p>
-              </div>
-              <div className="flex items-center gap-3">
-                <FaUsers className="text-[#107c10]" size={20} />
-                <p className="text-[rgb(var(--text-secondary))] text-sm">
-                  Join passionate GFWL preservationists
-                </p>
-              </div>
-            </div>
+            {/* Mobile intro */}
+            <p className="md:hidden mt-6 pt-6 border-t border-[rgb(var(--border-color))] text-sm text-[rgb(var(--text-secondary))]">
+              Submit corrections and help preserve classic GFWL titles.
+            </p>
           </div>
 
           {/* Back to home link */}
           <div className="text-center mt-6">
-            <Link
-              href="/"
-              className="text-[rgb(var(--text-secondary))] hover:text-[rgb(var(--text-primary))] text-sm transition-colors"
-            >
-              ← Back to homepage
-            </Link>
+            <BackLink />
           </div>
         </div>
       </div>

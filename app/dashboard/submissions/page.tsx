@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useSession } from "next-auth/react";
 import {
   FaSearch,
@@ -15,6 +15,10 @@ import {
 } from "react-icons/fa";
 import Link from "next/link";
 import DashboardLayout from "@/components/DashboardLayout";
+import { useEntrance } from "@/hooks/useEntrance";
+import {
+  DashboardInboxSkeleton,
+} from "@/components/dashboard/DashboardSkeletons";
 import {
   Select,
   SelectContent,
@@ -58,6 +62,8 @@ import { useToast } from "@/components/ui/toast-context";
 import { formatReviewDateTime } from "@/lib/format-review-date";
 import { safeLog } from "@/lib/security";
 import Image from "next/image";
+import { useListMotion } from "@/hooks/useListMotion";
+import { collapseRow } from "@/lib/motion";
 
 // Image Preview Component
 interface ImagePreviewProps {
@@ -281,9 +287,6 @@ export default function SubmissionsPage() {
   const { data: session } = useSession();
   const { showToast } = useToast();
   const [corrections, setCorrections] = useState<Correction[]>([]);
-  const [filteredCorrections, setFilteredCorrections] = useState<Correction[]>(
-    []
-  );
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("pending");
   const [fieldFilter, setFieldFilter] = useState<string>("all");
@@ -294,8 +297,10 @@ export default function SubmissionsPage() {
     useState<Correction | null>(null);
   const [selectedBatch, setSelectedBatch] = useState<Correction[] | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
+  const listRef = useListMotion(currentPage);
   const [itemsPerPage] = useState(20);
   const [loading, setLoading] = useState(true);
+  const entrance = useEntrance(loading);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [userIdFilter, setUserIdFilter] = useState<string | null>(null);
   const [userNameFilter, setUserNameFilter] = useState<string | null>(null);
@@ -390,7 +395,7 @@ export default function SubmissionsPage() {
   }, []);
 
   // Filter and sort corrections
-  useEffect(() => {
+  const filteredCorrections = useMemo(() => {
     let filtered = [...corrections];
 
     // User ID filter (from query parameter)
@@ -441,11 +446,21 @@ export default function SubmissionsPage() {
       return sortOrder === "asc" ? -comparison : comparison;
     });
 
-    setFilteredCorrections(filtered);
-    // Reset to page 1 when filters change
-    setCurrentPage(1);
+    return filtered;
   }, [
     corrections,
+    debouncedSearchQuery,
+    statusFilter,
+    fieldFilter,
+    sortBy,
+    sortOrder,
+    userIdFilter,
+  ]);
+
+  // A new search or sort starts at page 1. New entries leave you where you are.
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [
     debouncedSearchQuery,
     statusFilter,
     fieldFilter,
@@ -587,6 +602,9 @@ export default function SubmissionsPage() {
   const startIndex = (currentPage - 1) * itemsPerPage;
   const endIndex = startIndex + itemsPerPage;
   const paginatedCorrections = groupedCorrections.slice(startIndex, endIndex);
+  useEffect(() => {
+    if (totalPages > 0 && currentPage > totalPages) setCurrentPage(totalPages);
+  }, [currentPage, totalPages]);
 
   const filtersActive =
     statusFilter !== "pending" ||
@@ -603,7 +621,7 @@ export default function SubmissionsPage() {
             subtitle="Review and approve game information corrections"
           >
             {userIdFilter && (
-              <div className="mt-3 p-3 bg-[#107c10]/10 border border-[#107c10]/30 rounded-lg">
+              <div className="mt-3 p-3 bg-olive/10 border border-link/30 rounded-lg">
                 <p className="text-sm text-[rgb(var(--text-primary))] flex flex-wrap items-center gap-2">
                   <span className="font-semibold">Filtered by user:</span>
                   <SubmitterHoverLink
@@ -616,7 +634,7 @@ export default function SubmissionsPage() {
                       setUserIdFilter(null);
                       setUserNameFilter(null);
                     }}
-                    className="text-[#107c10] hover:underline inline-flex items-center gap-1"
+                    className="text-link hover:underline inline-flex items-center gap-1"
                   >
                     Clear filter
                   </Link>
@@ -741,6 +759,7 @@ export default function SubmissionsPage() {
           />
 
           <QueueCounts
+            loading={loading}
             items={[
               { label: "Total", value: corrections.length },
               {
@@ -770,21 +789,22 @@ export default function SubmissionsPage() {
 
           {/* Results Count */}
           <div className="text-[rgb(var(--text-secondary))] text-sm mb-4">
-            Showing {startIndex + 1}-
-            {Math.min(endIndex, groupedCorrections.length)} of{" "}
-            {groupedCorrections.length} item
-            {groupedCorrections.length !== 1 ? "s" : ""}
+            {loading ? (
+              <span className="text-[rgb(var(--text-muted))]">Loading corrections…</span>
+            ) : (
+              <>
+                Showing {groupedCorrections.length ? startIndex + 1 : 0}-
+                {Math.min(endIndex, groupedCorrections.length)} of{" "}
+                {groupedCorrections.length} item
+                {groupedCorrections.length !== 1 ? "s" : ""}
+              </>
+            )}
           </div>
 
           {/* Submissions List */}
           <div className="mb-6">
             {loading ? (
-              <div className="dashboard-surface p-12 text-center">
-                <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-[rgb(var(--color-primary))] mx-auto mb-4"></div>
-                <p className="text-[rgb(var(--text-secondary))]">
-                  Loading corrections...
-                </p>
-              </div>
+              <DashboardInboxSkeleton />
             ) : paginatedCorrections.length === 0 ? (
               <DashboardEmptyState
                 title={
@@ -804,7 +824,7 @@ export default function SubmissionsPage() {
                 onClearFilters={hasActiveFilters ? clearCorrectionFilters : undefined}
               />
             ) : (
-              <div className="dashboard-inbox">
+              <div ref={listRef} className={`dashboard-inbox ${entrance}`}>
                 {paginatedCorrections.map((item, index) => {
                   interface SessionUser {
                     isDeveloper?: boolean;
@@ -852,7 +872,7 @@ export default function SubmissionsPage() {
                     setCurrentPage((prev) => Math.max(1, prev - 1))
                   }
                   disabled={currentPage === 1}
-                  className="px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-[#107c10] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-link transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Previous
                 </button>
@@ -874,8 +894,8 @@ export default function SubmissionsPage() {
                         onClick={() => setCurrentPage(pageNum)}
                         className={`px-3 py-2 rounded-lg border transition-colors ${
                           currentPage === pageNum
-                            ? "bg-[#107c10] text-white border-[#107c10]"
-                            : "bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] border-[rgb(var(--border-color))] hover:border-[#107c10]"
+                            ? "bg-olive text-white border-link"
+                            : "bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] border-[rgb(var(--border-color))] hover:border-link"
                         }`}
                       >
                         {pageNum}
@@ -888,7 +908,7 @@ export default function SubmissionsPage() {
                     setCurrentPage((prev) => Math.min(totalPages, prev + 1))
                   }
                   disabled={currentPage === totalPages}
-                  className="px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-[#107c10] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-link transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Next
                 </button>
@@ -904,8 +924,15 @@ export default function SubmissionsPage() {
               getFieldDisplayName={getFieldDisplayName}
               onVirusTotalScanSaved={applyVirusTotalScanToCorrection}
               onReview={async (action) => {
-                // Refetch first so list and counts update before closing modal
+                // In the pending queue the row leaves, so close first and let it collapse.
+                // Otherwise refetch first so the list updates before closing.
+                let row;
+                if (statusFilter === "pending") {
+                  setSelectedCorrection(null);
+                  row = await collapseRow(selectedCorrection.id);
+                }
                 await fetchCorrections({ silent: true });
+                row?.restoreIfStillThere();
                 window.dispatchEvent(new CustomEvent("correctionsUpdated"));
                 const messages = {
                   approve: "Correction approved",
@@ -926,7 +953,12 @@ export default function SubmissionsPage() {
               getFieldDisplayName={getFieldDisplayName}
               onVirusTotalScanSaved={applyVirusTotalScanToCorrection}
               onReview={async () => {
+                const row =
+                  statusFilter === "pending"
+                    ? await collapseRow(`batch-${selectedBatch[0].id}`)
+                    : null;
                 await fetchCorrections({ silent: true });
+                row?.restoreIfStillThere();
                 window.dispatchEvent(new CustomEvent("correctionsUpdated"));
                 showToast("Corrections reviewed", 3000, "success");
                 setSelectedBatch(null);
@@ -980,13 +1012,13 @@ function CorrectionCard({
   );
 
   return (
-    <div className="dashboard-inbox-row">
+    <div data-flip={correction.id} className="dashboard-inbox-row">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2 mb-1">
             <Link
               href={`/games/${correction.gameSlug}`}
-              className="text-[rgb(var(--text-primary))] font-medium truncate hover:text-[rgb(var(--color-primary))]"
+              className="text-[rgb(var(--text-primary))] font-medium truncate hover:text-link"
             >
               {correction.gameTitle}
             </Link>
@@ -1015,7 +1047,7 @@ function CorrectionCard({
               {formatCorrectionValue(correction.oldValue)}
             </span>
             {" → "}
-            <span className="text-[rgb(var(--color-primary))]">
+            <span className="text-link">
               {formatCorrectionValue(correction.newValue, true)}
             </span>
           </p>
@@ -1024,13 +1056,12 @@ function CorrectionCard({
               {correction.reason}
             </p>
           )}
-          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-[rgb(var(--text-muted))]">
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[rgb(var(--text-muted))]">
             <FaUser size={10} />
             <SubmitterHoverLink
               userId={correction.submittedBy}
               name={correction.submittedByName}
             />
-            <span>·</span>
             <span>{formatReviewDateTime(correction.submittedAt)}</span>
           </div>
         </div>
@@ -1053,7 +1084,7 @@ function CorrectionCard({
         ) : (
           <button
             onClick={onViewDetails}
-            className="px-3 py-2 sm:py-1 min-h-[44px] sm:min-h-0 text-[rgb(var(--color-primary))] text-sm whitespace-nowrap touch-manipulation"
+            className="px-3 py-2 sm:py-1 min-h-[44px] sm:min-h-0 text-link text-sm whitespace-nowrap touch-manipulation"
           >
             View
           </button>
@@ -1085,13 +1116,13 @@ function BatchCorrectionCard({
   const uniqueFields = Array.from(new Set(corrections.map((c) => c.field)));
 
   return (
-    <div className="dashboard-inbox-row">
+    <div data-flip={`batch-${firstCorrection.id}`} className="dashboard-inbox-row">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2 mb-1">
             <Link
               href={`/games/${firstCorrection.gameSlug}`}
-              className="text-[rgb(var(--text-primary))] font-medium truncate hover:text-[rgb(var(--color-primary))]"
+              className="text-[rgb(var(--text-primary))] font-medium truncate hover:text-link"
             >
               {firstCorrection.gameTitle}
             </Link>
@@ -1128,18 +1159,17 @@ function BatchCorrectionCard({
                 (correction) =>
                   `${getFieldDisplayName(correction.field)}: ${formatCorrectionValue(correction.oldValue)} → ${formatCorrectionValue(correction.newValue, true)}`
               )
-              .join(" · ")}
+              .join("; ")}
             {corrections.length > 3
-              ? ` · +${corrections.length - 3} more`
+              ? `; +${corrections.length - 3} more`
               : ""}
           </p>
-          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-[rgb(var(--text-muted))]">
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[rgb(var(--text-muted))]">
             <FaUser size={10} />
             <SubmitterHoverLink
               userId={firstCorrection.submittedBy}
               name={firstCorrection.submittedByName}
             />
-            <span>·</span>
             <span>{formatReviewDateTime(firstCorrection.submittedAt)}</span>
           </div>
         </div>
@@ -1464,6 +1494,7 @@ function CorrectionReviewModal({
               <ReviewApproveButton
                 onClick={showModify ? handleModify : handleApprove}
                 disabled={isSubmitting}
+                aria-busy={isSubmitting}
               >
                 {isSubmitting
                   ? "Processing…"
@@ -1638,6 +1669,10 @@ function BatchReviewModal({
     Map<string, VirusTotalScanResult | null>
   >(new Map());
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
+  const [bulkAction, setBulkAction] = useState<"approve" | "reject" | null>(
+    null
+  );
+  const { showToast } = useToast();
 
   const isDirty =
     batchNotes.trim() !== "" ||
@@ -1695,12 +1730,6 @@ function BatchReviewModal({
   };
 
   const setAllActions = async (action: "approve" | "reject") => {
-    const label = action === "approve" ? "approve" : "reject";
-    const confirmed = window.confirm(
-      `This will immediately ${label} all ${corrections.length} corrections. Continue?`
-    );
-    if (!confirmed) return;
-
     setReviewStates((prev) => {
       const newMap = new Map(prev);
       corrections.forEach((correction) => {
@@ -1871,8 +1900,10 @@ function BatchReviewModal({
         typeof data.total === "number" &&
         data.processed < data.total
       ) {
-        window.alert(
-          `Partial success: processed ${data.processed} of ${data.total} reviews.`
+        showToast(
+          `Partial success: processed ${data.processed} of ${data.total} reviews.`,
+          8000,
+          "error"
         );
       }
 
@@ -1895,7 +1926,7 @@ function BatchReviewModal({
       <ReviewModal
         isOpen
         onClose={requestClose}
-        closeOnEscape={!showDiscardConfirm}
+        closeOnEscape={!showDiscardConfirm && !bulkAction}
         title={firstCorrection.gameTitle}
         submittedBy={
           <>
@@ -1948,6 +1979,7 @@ function BatchReviewModal({
               <ReviewApproveButton
                 onClick={handleSubmit}
                 disabled={isSubmitting}
+                aria-busy={isSubmitting}
               >
                 {isSubmitting ? "Submitting…" : "Submit all reviews"}
               </ReviewApproveButton>
@@ -2124,7 +2156,7 @@ function BatchReviewModal({
                             modifiedValue: e.target.value,
                           })
                         }
-                        className="w-full px-4 py-3 bg-[rgb(var(--bg-card))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-[#107c10] focus:outline-none resize-none font-mono text-sm"
+                        className="w-full px-4 py-3 bg-[rgb(var(--bg-card))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-link focus:outline-none resize-none font-mono text-sm"
                         rows={4}
                       />
                     </div>
@@ -2143,7 +2175,7 @@ function BatchReviewModal({
                         })
                       }
                       placeholder="Add notes specific to this correction..."
-                      className="w-full px-4 py-3 bg-[rgb(var(--bg-card))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-[#107c10] focus:outline-none resize-none"
+                      className="w-full px-4 py-3 bg-[rgb(var(--bg-card))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-link focus:outline-none resize-none"
                       rows={2}
                     />
                   </div>
@@ -2163,14 +2195,16 @@ function BatchReviewModal({
             </p>
             <div className="flex flex-col sm:flex-row gap-2">
               <ReviewApproveButton
-                onClick={() => setAllActions("approve")}
+                onClick={() => setBulkAction("approve")}
+                aria-busy={isSubmitting}
                 disabled={isSubmitting}
                 className="sm:flex-1"
               >
                 {isSubmitting ? "Processing…" : "Approve all"}
               </ReviewApproveButton>
               <ReviewRejectButton
-                onClick={() => setAllActions("reject")}
+                onClick={() => setBulkAction("reject")}
+                aria-busy={isSubmitting}
                 disabled={isSubmitting}
                 className="sm:flex-1"
               >
@@ -2189,6 +2223,19 @@ function BatchReviewModal({
         variant="warning"
         onConfirm={onClose}
         onCancel={() => setShowDiscardConfirm(false)}
+      />
+      <ConfirmDialog
+        isOpen={bulkAction !== null}
+        title={`${bulkAction === "reject" ? "Reject" : "Approve"} all corrections?`}
+        message={`This will immediately ${bulkAction} all ${corrections.length} corrections.`}
+        confirmText={bulkAction === "reject" ? "Reject all" : "Approve all"}
+        variant={bulkAction === "reject" ? "danger" : "info"}
+        onConfirm={() => {
+          const action = bulkAction;
+          setBulkAction(null);
+          if (action) void setAllActions(action);
+        }}
+        onCancel={() => setBulkAction(null)}
       />
     </>
   );

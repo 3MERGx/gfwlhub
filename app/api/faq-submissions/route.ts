@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getGFWLDatabase } from "@/lib/mongodb";
-import { safeLog, sanitizeString, markdownToSafeHtml, sanitizeHtml, rateLimiters, getClientIdentifier } from "@/lib/security";
+import { safeLog, sanitizeString, markdownToSafeHtml, rateLimiters, getClientIdentifier } from "@/lib/security";
+import { sanitizeHtml } from "@/lib/sanitize-html";
 import { validateCSRFToken } from "@/lib/csrf";
 import { canSubmitCorrections } from "@/lib/crowdsource-service-mongodb";
 import { requireReviewer, requireSession } from "@/lib/api-auth";
@@ -157,6 +158,11 @@ export async function POST(request: NextRequest) {
       rawAnswer.includes("<") && /<[a-z][\s\S]*>/i.test(rawAnswer)
         ? sanitizeHtml(rawAnswer)
         : markdownToSafeHtml(rawAnswer);
+
+    // Nothing left once unsafe markup is stripped
+    if (!sanitizedAnswer.trim()) {
+      return NextResponse.json({ error: "Answer is required" }, { status: 400 });
+    }
 
     const db = await getGFWLDatabase();
     const submissionsCollection = db.collection("faqSubmissions");

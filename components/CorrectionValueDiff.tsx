@@ -7,6 +7,8 @@ interface CorrectionValueDiffProps {
   newValue: DiffValue;
   /** Show clearing-field language for empty new values */
   showClearHint?: boolean;
+  oldLabel?: string;
+  newLabel?: string;
 }
 
 function normalizeToLines(value: DiffValue): string[] {
@@ -53,6 +55,8 @@ export default function CorrectionValueDiff({
   oldValue,
   newValue,
   showClearHint = true,
+  oldLabel = "Current value",
+  newLabel = "Proposed value",
 }: CorrectionValueDiffProps) {
   const oldLines = normalizeToLines(oldValue);
   const newLines = normalizeToLines(newValue);
@@ -75,7 +79,7 @@ export default function CorrectionValueDiff({
       <div className="grid md:grid-cols-2 gap-4">
         <div>
           <h5 className="text-xs text-[rgb(var(--text-muted))] mb-2">
-            Current value
+            {oldLabel}
           </h5>
           <div className="bg-[rgb(var(--bg-card-alt))] rounded-lg p-3 min-h-[3rem]">
             {useLineDiff && oldLines.length > 0 ? (
@@ -105,9 +109,9 @@ export default function CorrectionValueDiff({
         </div>
         <div>
           <h5 className="text-xs text-[rgb(var(--text-muted))] mb-2">
-            Proposed value
+            {newLabel}
           </h5>
-          <div className="bg-[rgb(var(--bg-card-alt))] rounded-lg p-3 border-l-4 border-[#107c10] min-h-[3rem]">
+          <div className="bg-[rgb(var(--bg-card-alt))] rounded-lg p-3 border border-link min-h-[3rem]">
             {useLineDiff && newLines.length > 0 ? (
               <ul className="space-y-1 text-sm">
                 {newLines.map((line, index) => {
@@ -117,8 +121,8 @@ export default function CorrectionValueDiff({
                       key={`new-${index}-${line.slice(0, 24)}`}
                       className={`whitespace-pre-wrap break-all rounded px-1 ${
                         added
-                          ? "bg-green-500/15 text-[#107c10] font-medium"
-                          : "text-[#107c10]"
+                          ? "bg-green-500/15 text-link font-medium"
+                          : "text-link"
                       }`}
                     >
                       {line || " "}
@@ -127,7 +131,7 @@ export default function CorrectionValueDiff({
                 })}
               </ul>
             ) : (
-              <pre className="text-[#107c10] text-sm whitespace-pre-wrap break-all">
+              <pre className="text-link text-sm whitespace-pre-wrap break-all">
                 {formatDisplay(newValue, true)}
               </pre>
             )}

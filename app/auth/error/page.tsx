@@ -18,6 +18,7 @@ const KNOWN_AUTH_ERROR_CODES = new Set([
   "EmailSignin",
   "CredentialsSignin",
   "SessionRequired",
+  "AccountDeleted",
   "Default",
 ]);
 
@@ -37,6 +38,8 @@ function AuthErrorContent() {
     OAuthAccountNotLinked:
       "This account is already linked to a different sign-in method.",
     SessionRequired: "Please sign in to continue.",
+    AccountDeleted:
+      "This account was deleted more than 30 days ago, so signing in can't restore it. Ask us on Discord if you need it back.",
     Default: "An error occurred during authentication.",
   };
 
@@ -49,7 +52,7 @@ function AuthErrorContent() {
   return (
     <div className="container mx-auto px-4 py-16">
       <div className="max-w-md mx-auto">
-        <div className="bg-[#2d2d2d] p-8 rounded-lg border border-red-500/30">
+        <div className="bg-[rgb(var(--bg-card))] p-8 rounded-lg border border-red-500/30">
           {/* Header */}
           <div className="text-center mb-6">
             <FaExclamationTriangle className="text-red-500 mx-auto mb-4" size={48} />
@@ -70,7 +73,7 @@ function AuthErrorContent() {
           <div className="space-y-3">
             <Link
               href={`/auth/signin?callbackUrl=${encodeURIComponent(callbackUrl)}`}
-              className="block w-full bg-[#107c10] hover:bg-[#0d6b0d] text-white font-medium py-3 px-4 rounded-lg transition-colors text-center"
+              className="block w-full bg-olive hover:bg-olive-hover text-white font-medium py-3 px-4 rounded-lg transition-colors text-center"
             >
               Try Again
             </Link>
@@ -90,7 +93,7 @@ function AuthErrorContent() {
                 href="https://discord.gg/PR75T8xMWS"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-[#107c10] hover:underline"
+                className="text-link hover:underline"
               >
                 Join our Discord
               </Link>
@@ -107,7 +110,7 @@ export default function AuthError() {
     <Suspense fallback={
       <div className="container mx-auto px-4 py-16">
         <div className="max-w-md mx-auto">
-          <div className="bg-[#2d2d2d] p-8 rounded-lg border border-gray-700">
+          <div className="bg-[rgb(var(--bg-card))] p-8 rounded-lg border border-gray-700">
             <div className="text-center">
               <p className="text-gray-400">Loading...</p>
             </div>

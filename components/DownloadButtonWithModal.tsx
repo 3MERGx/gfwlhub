@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, ReactNode, useEffect, useRef } from "react";
-import { FaCopy, FaDownload, FaCheck, FaExclamationTriangle } from "react-icons/fa";
+import { FaCopy, FaDownload, FaExclamationTriangle } from "react-icons/fa";
+import CheckDraw from "@/components/motion/CheckDraw";
 
 interface DownloadButtonWithModalProps {
   downloadLink: string;
@@ -18,7 +19,7 @@ export default function DownloadButtonWithModal({
   buttonText,
   modalTitle,
   modalContent,
-  className = "inline-flex items-center bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-md transition-colors",
+  className = "inline-flex items-center bg-olive hover:bg-olive-hover text-white px-4 py-2 rounded-md transition-colors",
 }: DownloadButtonWithModalProps) {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
@@ -89,7 +90,7 @@ export default function DownloadButtonWithModal({
 
       {isModalOpen && isMounted && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 dark:bg-black/75 transition-opacity duration-300 ease-in-out"
+          className="fixed inset-0 z-50 flex items-center justify-center modal-scrim transition-opacity duration-300 ease-in-out"
           role="dialog"
           aria-modal="true"
           aria-labelledby="modal-title"
@@ -98,7 +99,7 @@ export default function DownloadButtonWithModal({
         >
           <div
             ref={modalRef}
-            className="relative bg-[rgb(var(--bg-card))] rounded-lg shadow-xl max-w-lg w-full mx-3 sm:mx-6 max-h-[90vh] flex flex-col border border-[rgb(var(--border-color))] border-t-4 border-t-[#107c10] overflow-hidden"
+            className="relative bg-[rgb(var(--bg-card))] rounded-lg shadow-xl max-w-lg w-full mx-3 sm:mx-6 max-h-[90vh] flex flex-col border border-[rgb(var(--border-color))] border-t-4 border-t-link overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Header */}
@@ -116,7 +117,7 @@ export default function DownloadButtonWithModal({
               </h3>
               <button
                 type="button"
-                className="text-[rgb(var(--text-secondary))] bg-transparent hover:bg-[rgb(var(--bg-card-alt))] hover:text-[rgb(var(--text-primary))] rounded-lg text-sm p-2 sm:p-1.5 ml-auto inline-flex items-center focus:ring-2 focus:ring-[#107c10]/50 focus:outline-none transition-colors shrink-0 touch-manipulation"
+                className="text-[rgb(var(--text-secondary))] bg-transparent hover:bg-[rgb(var(--bg-card-alt))] hover:text-[rgb(var(--text-primary))] rounded-lg text-sm p-2 sm:p-1.5 ml-auto inline-flex items-center focus:ring-2 focus:ring-link/50 focus:outline-none transition-colors shrink-0 touch-manipulation"
                 onClick={handleCloseModal}
                 aria-label="Close modal"
               >
@@ -148,8 +149,8 @@ export default function DownloadButtonWithModal({
                   You are about to download
                 </p>
                 <div className="flex items-center gap-3">
-                  <div className="flex-shrink-0 w-10 h-10 rounded-lg bg-[#107c10]/15 flex items-center justify-center">
-                    <FaDownload className="text-[#107c10]" size={20} aria-hidden />
+                  <div className="flex-shrink-0 w-10 h-10 rounded-lg bg-olive/15 flex items-center justify-center">
+                    <FaDownload className="text-link" size={20} aria-hidden />
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="text-[rgb(var(--text-primary))] font-medium truncate" title={buttonText}>
@@ -171,18 +172,20 @@ export default function DownloadButtonWithModal({
                       <button
                         type="button"
                         onClick={handleCopyUrl}
-                        className="flex items-center justify-center gap-1.5 rounded-md px-3 py-2 sm:py-1 text-xs font-medium text-[rgb(var(--text-primary))] bg-[rgb(var(--bg-card))] border border-[rgb(var(--border-color))] hover:bg-[rgb(var(--bg-card-alt))] focus:ring-2 focus:ring-[#107c10]/50 focus:outline-none transition-colors shrink-0 touch-manipulation min-h-[44px] sm:min-h-0 w-full sm:w-auto"
+                        className="flex items-center justify-center gap-1.5 rounded-md px-3 py-2 sm:py-1 text-xs font-medium text-[rgb(var(--text-primary))] bg-[rgb(var(--bg-card))] border border-[rgb(var(--border-color))] hover:bg-[rgb(var(--bg-card-alt))] focus:ring-2 focus:ring-link/50 focus:outline-none transition-colors shrink-0 touch-manipulation min-h-[44px] sm:min-h-0 w-full sm:w-auto"
                         aria-label={urlCopied ? "Copied" : "Copy download URL"}
                         title={urlCopied ? "Copied" : "Copy URL"}
                       >
                         {urlCopied ? (
                           <>
-                            <FaCheck className="text-[#107c10]" size={12} aria-hidden />
+                            <CheckDraw size={12} className="text-link" />
                             <span>Copied</span>
                           </>
                         ) : (
                           <>
-                            <FaCopy size={12} aria-hidden />
+                            <span className="animate-pop">
+                              <FaCopy size={12} aria-hidden />
+                            </span>
                             <span>Copy</span>
                           </>
                         )}
@@ -234,7 +237,7 @@ export default function DownloadButtonWithModal({
               <button
                 onClick={handleConfirmDownload}
                 type="button"
-                className="w-full sm:w-auto text-white bg-[#107c10] hover:bg-[#0d6b0d] focus:ring-4 focus:outline-none focus:ring-[#107c10]/50 font-medium rounded-lg text-sm px-5 py-3 sm:py-2.5 text-center transition-colors touch-manipulation min-h-[44px] sm:min-h-0"
+                className="w-full sm:w-auto text-white bg-olive hover:bg-olive-hover focus:ring-4 focus:outline-none focus:ring-link/50 font-medium rounded-lg text-sm px-5 py-3 sm:py-2.5 text-center transition-colors touch-manipulation min-h-[44px] sm:min-h-0"
               >
                 Accept & Continue to Download
               </button>

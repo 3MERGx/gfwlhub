@@ -80,24 +80,24 @@ export default function DisabledGameBanner({ game }: DisabledGameBannerProps) {
 
   return (
     <>
-      <div className="bg-yellow-900/20 border border-yellow-500/30 rounded-lg p-6 mb-6">
+      <div className="rounded-lg border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card))] p-5">
         <div className="flex items-start gap-4">
           <div className="flex-shrink-0 mt-1">
-            <FaInfoCircle className="text-yellow-400" size={24} />
+            <FaInfoCircle className="text-link" size={20} />
           </div>
           <div className="flex-1">
-            <h3 className="text-lg font-semibold text-yellow-400 mb-2">
-              Limited Information Available
-            </h3>
-            <p className="text-yellow-200 text-sm mb-4">
-              We don&apos;t have complete information for this game yet. Help us by
-              contributing what you know! Your submission will be reviewed before
-              being published.
+            <h2 className="text-lg font-semibold text-[rgb(var(--text-primary))] mb-2">
+              This game needs details
+            </h2>
+            <p className="text-[rgb(var(--text-secondary))] text-sm mb-4">
+              GFWL Hub is a community effort, and nobody has added enough about
+              this game to give it a full page yet. If you know it, add what you
+              can. A reviewer checks it before it goes live.
             </p>
 
             {status === "loading" && (
-              <div className="flex items-center gap-2 text-yellow-300">
-                <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-yellow-300"></div>
+              <div className="flex items-center gap-2 text-[rgb(var(--text-muted))]">
+                <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-current"></div>
                 <span className="text-sm">Loading...</span>
               </div>
             )}
@@ -117,7 +117,7 @@ export default function DisabledGameBanner({ game }: DisabledGameBannerProps) {
                   const callbackUrl = encodeURIComponent(pathname);
                   router.push(`/auth/signin?callbackUrl=${callbackUrl}`);
                 }}
-                className="inline-flex items-center gap-2 bg-[#107c10] hover:bg-[#0d6b0d] text-white font-semibold py-2 px-4 rounded-lg transition-colors shadow-md focus:outline-none focus:ring-2 focus:ring-[#107c10] focus:ring-opacity-75"
+                className="inline-flex items-center gap-2 bg-olive hover:bg-olive-hover text-white font-semibold py-2 px-4 rounded-lg transition-colors shadow-md focus:outline-none focus:ring-2 focus:ring-link focus:ring-opacity-75"
               >
                 <FaSignInAlt />
                 Sign In to Add Game Details
@@ -127,7 +127,7 @@ export default function DisabledGameBanner({ game }: DisabledGameBannerProps) {
             {session && status === "authenticated" && (
               <button
                 onClick={handleButtonClick}
-                className="inline-flex items-center gap-2 bg-[#107c10] hover:bg-[#0d6b0d] text-white font-semibold py-2 px-4 rounded-lg transition-colors shadow-md focus:outline-none focus:ring-2 focus:ring-[#107c10] focus:ring-opacity-75"
+                className="inline-flex items-center gap-2 bg-olive hover:bg-olive-hover text-white font-semibold py-2 px-4 rounded-lg transition-colors shadow-md focus:outline-none focus:ring-2 focus:ring-link focus:ring-opacity-75"
               >
                 <FaPlus />
                 Add Game Details

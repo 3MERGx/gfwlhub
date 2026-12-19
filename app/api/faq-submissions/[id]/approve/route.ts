@@ -9,6 +9,7 @@ import { revalidatePath } from "next/cache";
 import { notifyFaqSubmissionReviewed } from "@/lib/discord-webhook";
 import { triggerPusherEvent, PUSHER_EVENTS } from "@/lib/pusher-server";
 import type { UserRole } from "@/types/crowdsource";
+import { sanitizeHtml } from "@/lib/sanitize-html";
 
 // POST - Approve an FAQ submission (reviewer/admin only)
 export async function POST(
@@ -98,7 +99,8 @@ export async function POST(
     // Create the FAQ
     const newFAQ = {
       question: submission.question,
-      answer: submission.answer,
+      // Clean again: older submissions were stored by a weaker sanitizer
+      answer: sanitizeHtml(String(submission.answer || "")),
       order: maxOrder + 1,
       createdAt: new Date(),
       updatedAt: new Date(),

@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import clientPromise from "@/lib/mongodb";
+import { compareContributors } from "@/lib/leaderboard";
+import { countSuperseded } from "@/lib/superseded-counts";
 import { safeLog, rateLimiters, getClientIdentifier } from "@/lib/security";
 
 export async function GET(request: Request) {
@@ -36,6 +38,8 @@ export async function GET(request: Request) {
       )
       .toArray();
 
+    const superseded = await countSuperseded(db);
+
     const leaderboardData = users.map((user) => {
       const reviewedCount =
         (user.approvedCount || 0) + (user.rejectedCount || 0);
@@ -54,16 +58,11 @@ export async function GET(request: Request) {
         rejectedCount: user.rejectedCount || 0,
         reviewedCount,
         approvalRate,
+        supersededCount: superseded.get(user._id.toString()) ?? 0,
       };
     });
 
-    leaderboardData.sort((a, b) => {
-      const rateDiff = b.approvalRate - a.approvalRate;
-      if (Math.abs(rateDiff) > 0.01) {
-        return rateDiff;
-      }
-      return b.submissionsCount - a.submissionsCount;
-    });
+    leaderboardData.sort(compareContributors);
 
     return NextResponse.json(leaderboardData, {
       headers: {

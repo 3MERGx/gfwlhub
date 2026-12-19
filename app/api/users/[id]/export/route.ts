@@ -3,6 +3,7 @@ import { getGFWLDatabase } from "@/lib/mongodb";
 import { safeLog, sanitizeString, rateLimiters, getClientIdentifier } from "@/lib/security";
 import { toObjectId } from "@/lib/mongo-sanitize";
 import { requireSession } from "@/lib/api-auth";
+import { effectiveStatus } from "@/lib/account-status";
 
 // GET - Export user data
 export async function GET(
@@ -91,7 +92,7 @@ export async function GET(
         email: user.email,
         image: user.image || null,
         role: user.role || "user",
-        status: user.status || "active",
+        status: effectiveStatus(user),
         provider: user.providerInfo?.provider || null,
         providerAccountId: user.providerInfo?.providerAccountId || null,
         createdAt: user.createdAt ? new Date(user.createdAt).toISOString() : null,
@@ -110,11 +111,15 @@ export async function GET(
           approved: corrections.filter((c) => c.status === "approved").length,
           rejected: corrections.filter((c) => c.status === "rejected").length,
           modified: corrections.filter((c) => c.status === "modified").length,
+          superseded: corrections.filter((c) => c.status === "superseded")
+            .length,
         },
         gameSubmissionsByStatus: {
           pending: gameSubmissions.filter((gs) => gs.status === "pending").length,
           approved: gameSubmissions.filter((gs) => gs.status === "approved").length,
           rejected: gameSubmissions.filter((gs) => gs.status === "rejected").length,
+          superseded: gameSubmissions.filter((gs) => gs.status === "superseded")
+            .length,
         },
       },
       corrections: corrections.map((c) => ({
@@ -141,6 +146,7 @@ export async function GET(
         gameTitle: gs.gameTitle || null,
         status: gs.status || "pending",
         proposedData: gs.proposedData || {},
+        supersededData: gs.supersededData || undefined,
         submitterNotes: gs.submitterNotes || null,
         submittedAt: gs.submittedAt ? new Date(gs.submittedAt).toISOString() : null,
         submittedByName: gs.submittedByName || null,

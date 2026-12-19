@@ -1,7 +1,7 @@
 import type { Metadata } from "next/types";
 
 export const metadata: Metadata = {
-  title: "Supported Games",
+  title: "Games",
   description:
     "List of Games for Windows LIVE titles with their support status and activation types.",
 };

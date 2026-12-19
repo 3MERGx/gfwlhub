@@ -155,7 +155,7 @@ export default function SubmitterHoverLink({
       </Link>
       <button
         type="button"
-        className="inline-flex min-h-[28px] min-w-[28px] items-center justify-center rounded text-[rgb(var(--text-muted))] hover:text-[#107c10] hover:bg-[rgb(var(--bg-card-alt))] transition-colors touch-manipulation md:hidden"
+        className="inline-flex min-h-[28px] min-w-[28px] items-center justify-center rounded text-[rgb(var(--text-muted))] hover:text-link hover:bg-[rgb(var(--bg-card-alt))] transition-colors touch-manipulation md:hidden"
         aria-label={`Show stats for ${name}`}
         aria-expanded={open}
         onClick={(event) => {
@@ -240,7 +240,7 @@ export default function SubmitterHoverLink({
               )}
               <Link
                 href={`/profile/${userId}`}
-                className="mt-1 block text-xs text-[#107c10] hover:underline"
+                className="mt-1 block text-xs text-link hover:underline"
                 onClick={(event) => event.stopPropagation()}
               >
                 View full profile

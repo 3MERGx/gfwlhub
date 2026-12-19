@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useMemo } from "react";
 import {
   FaSearch,
   FaFilter,
@@ -31,6 +31,13 @@ import {
 import { safeLog } from "@/lib/security";
 import { useDebounce } from "@/hooks/useDebounce";
 import { usePusherChannel } from "@/hooks/usePusherChannel";
+import { useDialog } from "@/hooks/useDialog";
+import { useEntrance } from "@/hooks/useEntrance";
+import {
+  DashboardCardsSkeleton,
+  DashboardTableSkeleton,
+} from "@/components/dashboard/DashboardSkeletons";
+import DashboardErrorBanner from "@/components/dashboard/DashboardErrorBanner";
 import { PUSHER_EVENTS } from "@/lib/pusher-client";
 
 interface ModerationLog {
@@ -54,7 +61,6 @@ interface ModerationLog {
 
 export default function ModerationPage() {
   const [logs, setLogs] = useState<ModerationLog[]>([]);
-  const [filteredLogs, setFilteredLogs] = useState<ModerationLog[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [actionFilter, setActionFilter] = useState<string>("all");
   const [sortBy, setSortBy] = useState<string>("date");
@@ -64,11 +70,13 @@ export default function ModerationPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
   const [loading, setLoading] = useState(true);
+  const entrance = useEntrance(loading);
   const [userFilter, setUserFilter] = useState<string>("all");
   const [moderatorFilter, setModeratorFilter] = useState<string>("all");
   const [dateRangeFilter, setDateRangeFilter] = useState<string>("all");
   const [refetchTrigger, setRefetchTrigger] = useState(0);
-  const modalRef = useRef<HTMLDivElement>(null);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const modalRef = useDialog(selectedLog !== null, () => setSelectedLog(null));
 
   // Debounce search query
   const debouncedSearchQuery = useDebounce(searchQuery, 400);
@@ -135,27 +143,30 @@ export default function ModerationPage() {
     }
   }, [actionFilter, actionFilterOptions, userFilter, userFilterOptions, moderatorFilter, moderatorFilterOptions]);
 
-  // Fetch moderation logs from API
+  // Fetch moderation logs from API. Live updates refetch quietly.
   useEffect(() => {
+    let stale = false;
     const fetchLogs = async () => {
-      setLoading(true);
       try {
         const response = await fetch("/api/moderation-logs");
-        if (response.ok) {
-          const data = await response.json();
-          setLogs(data.logs || []);
-          setFilteredLogs(data.logs || []);
-        } else {
-          safeLog.error("Failed to fetch moderation logs");
-        }
+        if (!response.ok) throw new Error(`Status ${response.status}`);
+        const data = await response.json();
+        if (stale) return;
+        setLogs(data.logs || []);
+        setFetchError(null);
       } catch (error) {
+        if (stale) return;
+        setFetchError("Unable to load the moderation log. Please try again.");
         safeLog.error("Error fetching moderation logs:", error);
       } finally {
-        setLoading(false);
+        if (!stale) setLoading(false);
       }
     };
 
     fetchLogs();
+    return () => {
+      stale = true;
+    };
   }, [refetchTrigger]);
 
   // Real-time: refetch when user/role/status changes are made (ban, restore, role change, etc.)
@@ -164,7 +175,7 @@ export default function ModerationPage() {
   );
 
   // Filter and sort logs
-  useEffect(() => {
+  const filteredLogs = useMemo(() => {
     let filtered = [...logs];
 
     // Search filter (using debounced value)
@@ -186,13 +197,13 @@ export default function ModerationPage() {
         if (actionFilter === "role_change") {
           return (
             log.action.toLowerCase().includes("role") ||
-            (log.previousRole !== undefined && log.newRole !== undefined)
+            (log.previousRole != null && log.newRole != null)
           );
         }
         if (actionFilter === "status_change") {
           return (
             log.action.toLowerCase().includes("status") ||
-            (log.previousStatus !== undefined && log.newStatus !== undefined)
+            (log.previousStatus != null && log.newStatus != null)
           );
         }
         return log.action.toLowerCase().includes(actionFilter.toLowerCase());
@@ -249,8 +260,7 @@ export default function ModerationPage() {
       return sortOrder === "asc" ? comparison : -comparison;
     });
 
-    setFilteredLogs(filtered);
-    setCurrentPage(1);
+    return filtered;
   }, [
     logs,
     debouncedSearchQuery,
@@ -262,27 +272,28 @@ export default function ModerationPage() {
     sortOrder,
   ]);
 
-  // Reset to page 1 when items per page changes
+  // A new search or sort starts at page 1. New entries leave you where you are.
   useEffect(() => {
     setCurrentPage(1);
-  }, [itemsPerPage]);
-
-  // Focus first focusable when modal opens (for focus trap and accessibility)
-  useEffect(() => {
-    if (!selectedLog || !modalRef.current) return;
-    const el = modalRef.current;
-    const focusable = el.querySelectorAll<HTMLElement>(
-      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-    );
-    const first = focusable[0];
-    first?.focus();
-  }, [selectedLog]);
+  }, [
+    debouncedSearchQuery,
+    actionFilter,
+    userFilter,
+    moderatorFilter,
+    dateRangeFilter,
+    sortBy,
+    sortOrder,
+    itemsPerPage,
+  ]);
 
   // Pagination
   const totalPages = Math.ceil(filteredLogs.length / itemsPerPage);
   const startIndex = (currentPage - 1) * itemsPerPage;
   const endIndex = startIndex + itemsPerPage;
   const paginatedLogs = filteredLogs.slice(startIndex, endIndex);
+  useEffect(() => {
+    if (totalPages > 0 && currentPage > totalPages) setCurrentPage(totalPages);
+  }, [currentPage, totalPages]);
 
   const formatDateFull = (date: Date | string) => formatReviewDateTime(date);
 
@@ -356,7 +367,7 @@ export default function ModerationPage() {
                   placeholder="Search by user, moderator, action, or reason..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-10 pr-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-[#107c10] focus:outline-none"
+                  className="w-full pl-10 pr-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-link focus:outline-none"
                 />
               </div>
               <button
@@ -367,7 +378,7 @@ export default function ModerationPage() {
                   setModeratorFilter("all");
                   setDateRangeFilter("all");
                 }}
-                className="px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-[#107c10] transition-colors whitespace-nowrap"
+                className="px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-link transition-colors whitespace-nowrap"
               >
                 Clear Filters
               </button>
@@ -381,7 +392,7 @@ export default function ModerationPage() {
                 placeholder="Search by user, moderator, action, or reason..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-10 pr-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-[#107c10] focus:outline-none"
+                className="w-full pl-10 pr-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-link focus:outline-none"
               />
             </div>
 
@@ -395,7 +406,7 @@ export default function ModerationPage() {
                 dateRangeFilter !== "all" ||
                 sortBy !== "date" ||
                 sortOrder !== "desc"
-                  ? "bg-[#107c10]/15 border-[#107c10]/40 text-[rgb(var(--text-primary))]"
+                  ? "bg-olive/15 border-link/40 text-[rgb(var(--text-primary))]"
                   : "bg-[rgb(var(--bg-card-alt))] border-[rgb(var(--border-color))] text-[rgb(var(--text-primary))]"
               }`}
             >
@@ -407,7 +418,7 @@ export default function ModerationPage() {
                 dateRangeFilter !== "all" ||
                 sortBy !== "date" ||
                 sortOrder !== "desc") && (
-                <span className="bg-[#107c10] text-white text-[10px] font-bold rounded-full px-1.5 py-0.5">
+                <span className="bg-olive text-white text-[10px] font-bold rounded-full px-1.5 py-0.5">
                   On
                 </span>
               )}
@@ -477,7 +488,7 @@ export default function ModerationPage() {
                   onClick={() =>
                     setSortOrder(sortOrder === "asc" ? "desc" : "asc")
                   }
-                  className="ml-auto px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-[#107c10] transition-colors flex items-center justify-center gap-2 whitespace-nowrap"
+                  className="ml-auto px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-link transition-colors flex items-center justify-center gap-2 whitespace-nowrap"
                 >
                   {sortOrder === "desc" ? (
                     <>
@@ -513,7 +524,7 @@ export default function ModerationPage() {
                     onClick={() =>
                       setSortOrder(sortOrder === "asc" ? "desc" : "asc")
                     }
-                    className="w-full sm:flex-1 px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-[#107c10] transition-colors flex items-center justify-center gap-2"
+                    className="w-full sm:flex-1 px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-link transition-colors flex items-center justify-center gap-2"
                   >
                     {sortOrder === "desc" ? (
                       <>
@@ -535,7 +546,7 @@ export default function ModerationPage() {
                       setModeratorFilter("all");
                       setDateRangeFilter("all");
                     }}
-                    className="w-full sm:flex-1 px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-[#107c10] transition-colors"
+                    className="w-full sm:flex-1 px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-link transition-colors"
                   >
                     Clear Filters
                   </button>
@@ -584,14 +595,24 @@ export default function ModerationPage() {
             </div>
           </div>
 
+          {fetchError && (
+            <DashboardErrorBanner
+              message={fetchError}
+              onRetry={() => {
+                setLoading(true);
+                setRefetchTrigger((t) => t + 1);
+              }}
+            />
+          )}
+
           {/* Results Count and Items per page */}
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
             <div className="text-[rgb(var(--text-secondary))] text-sm min-h-[20px]">
               {loading ? (
                 <span className="text-[rgb(var(--text-muted))]">Loading moderation actions…</span>
-              ) : (
+              ) : fetchError && logs.length === 0 ? null : (
                 <>
-                  Showing {startIndex + 1}-{Math.min(endIndex, filteredLogs.length)}{" "}
+                  Showing {filteredLogs.length ? startIndex + 1 : 0}-{Math.min(endIndex, filteredLogs.length)}{" "}
                   of {filteredLogs.length} moderation actions
                   {filteredLogs.length !== logs.length &&
                     ` (filtered from ${logs.length} total)`}
@@ -619,51 +640,9 @@ export default function ModerationPage() {
           {/* Moderation Log Table - Desktop */}
           <div className="hidden lg:block bg-[rgb(var(--bg-card))] rounded-lg border border-[rgb(var(--border-color))] overflow-hidden">
             {loading ? (
-              <div className="overflow-x-auto">
-                <table className="w-full">
-                  <thead className="bg-[rgb(var(--bg-card-alt))]">
-                    <tr>
-                      {["User", "Action", "Changes", "Reason", "Moderator", "Date"].map(
-                        (label) => (
-                          <th
-                            key={label}
-                            className="px-4 py-3 text-left text-xs uppercase text-[rgb(var(--text-muted))]"
-                          >
-                            <span
-                              className="inline-block animate-pulse bg-[rgb(var(--bg-card))] rounded h-3.5 w-16"
-                              aria-hidden
-                            />
-                          </th>
-                        )
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[rgb(var(--border-color))]">
-                    {Array.from({ length: 10 }).map((_, rowIndex) => (
-                      <tr key={rowIndex}>
-                        <td className="px-4 py-3 w-[15%]">
-                          <span className="inline-block animate-pulse bg-[rgb(var(--bg-card-alt))] rounded h-4 w-24 max-w-full" />
-                        </td>
-                        <td className="px-4 py-3 w-[15%]">
-                          <span className="inline-block animate-pulse bg-[rgb(var(--bg-card-alt))] rounded h-4 w-20 max-w-full" />
-                        </td>
-                        <td className="px-4 py-3 w-[15%]">
-                          <span className="inline-block animate-pulse bg-[rgb(var(--bg-card-alt))] rounded h-4 w-28 max-w-full" />
-                        </td>
-                        <td className="px-4 py-3 w-[20%]">
-                          <span className="inline-block animate-pulse bg-[rgb(var(--bg-card-alt))] rounded h-4 w-full max-w-[180px]" />
-                        </td>
-                        <td className="px-4 py-3 w-[15%]">
-                          <span className="inline-block animate-pulse bg-[rgb(var(--bg-card-alt))] rounded h-4 w-20 max-w-full" />
-                        </td>
-                        <td className="px-4 py-3 w-[20%]">
-                          <span className="inline-block animate-pulse bg-[rgb(var(--bg-card-alt))] rounded h-4 w-16 max-w-full" />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <DashboardTableSkeleton
+                columns={["User", "Action", "Changes", "Reason", "Moderator", "Date", "Actions"]}
+              />
             ) : paginatedLogs.length === 0 ? (
               <DashboardEmptyState
                 icon={<FaUserShield className="mx-auto" size={48} />}
@@ -675,7 +654,9 @@ export default function ModerationPage() {
                     moderatorFilter !== "all" ||
                     dateRangeFilter !== "all")
                     ? "No logs match the current filters."
-                    : "No moderation logs found"
+                    : fetchError
+                      ? "Couldn't load the log"
+                      : "No moderation logs found"
                 }
                 description={
                   logs.length > 0 &&
@@ -811,24 +792,25 @@ export default function ModerationPage() {
                           )}
                         </div>
                       </th>
+                      <th className="px-2 py-3 text-center">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-gray-700">
+                  <tbody className={`divide-y divide-[rgb(var(--border-color))] ${entrance}`}>
                     {paginatedLogs.map((log) => (
                       <tr
                         key={log.id}
-                        className="hover:bg-[rgb(var(--bg-card-alt))] transition-colors cursor-pointer"
+                        className={`hover:bg-[rgb(var(--bg-card-alt))] transition-colors cursor-pointer`}
                         onClick={() => setSelectedLog(log)}
                       >
                         <td className="px-4 py-3 w-[15%]">
                           <div className="flex items-center gap-2">
                             <FaUser
-                              className="text-[#107c10] flex-shrink-0"
+                              className="text-link flex-shrink-0"
                               size={12}
                             />
                             <Link
                               href={`/profile/${log.moderatedUser.id}`}
-                              className="text-[#107c10] hover:text-[#0d6b0d] hover:underline text-sm truncate"
+                              className="text-link hover:text-link-hover hover:underline text-sm truncate"
                               onClick={(e) => e.stopPropagation()}
                             >
                               {log.moderatedUser.name}
@@ -898,7 +880,7 @@ export default function ModerationPage() {
                                       e.stopPropagation();
                                       setSelectedLog(log);
                                     }}
-                                    className="text-[#107c10] hover:text-[#0d6b0d] text-xs font-medium whitespace-nowrap flex-shrink-0"
+                                    className="text-link hover:text-link-hover text-xs font-medium whitespace-nowrap flex-shrink-0"
                                   >
                                     View
                                   </button>
@@ -919,7 +901,7 @@ export default function ModerationPage() {
                         <td className="px-4 py-3 w-[15%]">
                           <Link
                             href={`/profile/${log.moderator.id}`}
-                            className="text-[#107c10] hover:text-[#0d6b0d] hover:underline text-sm truncate"
+                            className="text-link hover:text-link-hover hover:underline text-sm truncate"
                             onClick={(e) => e.stopPropagation()}
                           >
                             {log.moderator.name}
@@ -934,6 +916,19 @@ export default function ModerationPage() {
                             {formatDate(log.timestamp)}
                           </div>
                         </td>
+                        <td className="px-2 py-3 text-center">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedLog(log);
+                            }}
+                            className="text-link hover:text-link-hover text-xs"
+                            aria-label={`Details: ${log.action}, ${log.moderatedUser.name}`}
+                          >
+                            Details
+                          </button>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -943,27 +938,9 @@ export default function ModerationPage() {
           </div>
 
           {/* Moderation Log Cards - Mobile */}
-          <div className="lg:hidden space-y-4">
+          <div className={`lg:hidden space-y-4 ${entrance}`}>
             {loading ? (
-              <div className="space-y-4">
-                {Array.from({ length: 5 }).map((_, i) => (
-                  <div
-                    key={i}
-                    className="bg-[rgb(var(--bg-card))] rounded-lg border border-[rgb(var(--border-color))] p-4 animate-pulse"
-                  >
-                    <div className="flex justify-between items-center mb-3">
-                      <span className="bg-[rgb(var(--bg-card-alt))] rounded h-5 w-28" />
-                      <span className="bg-[rgb(var(--bg-card-alt))] rounded h-4 w-20" />
-                    </div>
-                    <span className="block bg-[rgb(var(--bg-card-alt))] rounded h-4 w-full mb-2" />
-                    <span className="block bg-[rgb(var(--bg-card-alt))] rounded h-4 w-4/5 mb-3" />
-                    <div className="flex justify-between items-center">
-                      <span className="bg-[rgb(var(--bg-card-alt))] rounded h-4 w-24" />
-                      <span className="bg-[rgb(var(--bg-card-alt))] rounded h-4 w-16" />
-                    </div>
-                  </div>
-                ))}
-              </div>
+              <DashboardCardsSkeleton />
             ) : paginatedLogs.length === 0 ? (
               <DashboardEmptyState
                 icon={<FaUserShield className="mx-auto" size={48} />}
@@ -975,7 +952,9 @@ export default function ModerationPage() {
                     moderatorFilter !== "all" ||
                     dateRangeFilter !== "all")
                     ? "No logs match the current filters."
-                    : "No moderation logs found"
+                    : fetchError
+                      ? "Couldn't load the log"
+                      : "No moderation logs found"
                 }
                 description={
                   logs.length > 0 &&
@@ -1008,15 +987,15 @@ export default function ModerationPage() {
               paginatedLogs.map((log) => (
                 <div
                   key={log.id}
-                  className="bg-[rgb(var(--bg-card))] rounded-lg border border-[rgb(var(--border-color))] p-4 cursor-pointer hover:border-[#107c10] transition-colors"
+                  className={`bg-[rgb(var(--bg-card))] rounded-lg border border-[rgb(var(--border-color))] p-4 cursor-pointer hover:border-link transition-colors`}
                   onClick={() => setSelectedLog(log)}
                 >
                   <div className="flex items-start justify-between mb-3">
                     <div className="flex items-center gap-2">
-                      <FaUser className="text-[#107c10]" size={14} />
+                      <FaUser className="text-link" size={14} />
                       <Link
                         href={`/profile/${log.moderatedUser.id}`}
-                        className="text-[#107c10] hover:text-[#0d6b0d] hover:underline font-medium"
+                        className="text-link hover:text-link-hover hover:underline font-medium"
                         onClick={(e) => e.stopPropagation()}
                       >
                         {log.moderatedUser.name}
@@ -1096,7 +1075,7 @@ export default function ModerationPage() {
                                 e.stopPropagation();
                                 setSelectedLog(log);
                               }}
-                              className="text-[#107c10] hover:text-[#0d6b0d] text-xs font-medium mt-1"
+                              className="text-link hover:text-link-hover text-xs font-medium mt-1"
                             >
                               View full reason
                             </button>
@@ -1118,12 +1097,23 @@ export default function ModerationPage() {
                     <span className="text-[rgb(var(--text-secondary))] text-xs">Moderator:</span>
                     <Link
                       href={`/profile/${log.moderator.id}`}
-                      className="text-[#107c10] hover:text-[#0d6b0d] hover:underline text-sm ml-2"
+                      className="text-link hover:text-link-hover hover:underline text-sm ml-2"
                       onClick={(e) => e.stopPropagation()}
                     >
                       {log.moderator.name}
                     </Link>
                   </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedLog(log);
+                    }}
+                    className="mt-3 h-11 w-full rounded-lg border border-[rgb(var(--border-color))] text-sm text-link hover:border-link"
+                    aria-label={`Details: ${log.action}, ${log.moderatedUser.name}`}
+                  >
+                    Details
+                  </button>
                 </div>
               ))
             )}
@@ -1139,7 +1129,7 @@ export default function ModerationPage() {
                 <button
                   onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
                   disabled={currentPage === 1}
-                  className="px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-[#107c10] transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                  className="px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-link transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                 >
                   <FaChevronLeft size={12} />
                   Previous
@@ -1161,7 +1151,7 @@ export default function ModerationPage() {
                           onClick={() => setCurrentPage(page)}
                           className={`px-3 py-2 rounded-lg text-sm transition-colors ${
                             currentPage === page
-                              ? "bg-[#107c10] text-white"
+                              ? "bg-olive text-white"
                               : "bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-secondary))] hover:bg-[rgb(var(--bg-card))] border border-[rgb(var(--border-color))]"
                           }`}
                         >
@@ -1175,7 +1165,7 @@ export default function ModerationPage() {
                     setCurrentPage((prev) => Math.min(totalPages, prev + 1))
                   }
                   disabled={currentPage === totalPages}
-                  className="px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-[#107c10] transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                  className="px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-link transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                 >
                   Next
                   <FaChevronRight size={12} />
@@ -1187,7 +1177,7 @@ export default function ModerationPage() {
           {/* Detail Modal */}
           {selectedLog && (
             <div
-              className="fixed inset-0 bg-black/40 dark:bg-black/50 flex items-center justify-center z-50 p-4"
+              className="fixed inset-0 modal-scrim flex items-center justify-center z-50 p-4"
               onClick={() => setSelectedLog(null)}
             >
               <div
@@ -1197,28 +1187,6 @@ export default function ModerationPage() {
                 aria-labelledby="moderation-modal-title"
                 className="bg-[rgb(var(--bg-card))] rounded-lg border border-[rgb(var(--border-color))] max-w-2xl w-full max-h-[90vh] overflow-y-auto"
                 onClick={(e) => e.stopPropagation()}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") setSelectedLog(null);
-                  if (e.key !== "Tab") return;
-                  const el = modalRef.current;
-                  if (!el) return;
-                  const focusable = el.querySelectorAll<HTMLElement>(
-                    'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-                  );
-                  const first = focusable[0];
-                  const last = focusable[focusable.length - 1];
-                  if (e.shiftKey) {
-                    if (document.activeElement === first) {
-                      e.preventDefault();
-                      last?.focus();
-                    }
-                  } else {
-                    if (document.activeElement === last) {
-                      e.preventDefault();
-                      first?.focus();
-                    }
-                  }
-                }}
               >
                 {/* Header */}
                 <div className="sticky top-0 bg-[rgb(var(--bg-card))] border-b border-[rgb(var(--border-color))] p-6 flex items-start justify-between">
@@ -1229,13 +1197,13 @@ export default function ModerationPage() {
                     <div className="flex items-center gap-2 flex-wrap">
                       <Link
                         href={`/profile/${selectedLog.moderatedUser.id}`}
-                        className="text-[#107c10] hover:text-[#0d6b0d] hover:underline text-sm"
+                        className="text-link hover:text-link-hover hover:underline text-sm"
                       >
                         {selectedLog.moderatedUser.name}
                       </Link>
                       <Link
                         href={`/profile/${selectedLog.moderatedUser.id}`}
-                        className="inline-flex items-center gap-1 text-[#107c10] hover:text-[#0d6b0d] hover:underline text-sm"
+                        className="inline-flex items-center gap-1 text-link hover:text-link-hover hover:underline text-sm"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <FaExternalLinkAlt size={12} />
@@ -1315,7 +1283,7 @@ export default function ModerationPage() {
                   {/* Reason */}
                   <div>
                     <h3 className="text-sm text-[rgb(var(--text-muted))] mb-2">Reason</h3>
-                    <div className="bg-[rgb(var(--bg-card-alt))] rounded-lg p-3 border-l-4 border-[#107c10]">
+                    <div className="bg-[rgb(var(--bg-card-alt))] rounded-lg p-3 border border-link">
                       {!selectedLog.reason?.trim() ||
                       selectedLog.reason.toLowerCase() === "no reason provided" ? (
                         <p className="text-[rgb(var(--text-muted))] italic">
@@ -1335,7 +1303,7 @@ export default function ModerationPage() {
                     <div className="bg-[rgb(var(--bg-card-alt))] rounded-lg p-3">
                       <Link
                         href={`/profile/${selectedLog.moderator.id}`}
-                        className="text-[#107c10] hover:text-[#0d6b0d] hover:underline"
+                        className="text-link hover:text-link-hover hover:underline"
                       >
                         {selectedLog.moderator.name}
                       </Link>
@@ -1356,7 +1324,7 @@ export default function ModerationPage() {
                   <button
                     type="button"
                     onClick={() => setSelectedLog(null)}
-                    className="w-full px-4 py-2 bg-[#107c10] hover:bg-[#0d6b0d] text-white rounded-lg transition-colors"
+                    className="w-full px-4 py-2 bg-olive hover:bg-olive-hover text-white rounded-lg transition-colors"
                   >
                     Close
                   </button>

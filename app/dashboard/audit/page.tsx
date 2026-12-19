@@ -34,8 +34,16 @@ import { useDebounce } from "@/hooks/useDebounce";
 import { usePusherChannel } from "@/hooks/usePusherChannel";
 import { PUSHER_EVENTS } from "@/lib/pusher-client";
 import type { AuditLog } from "@/types/crowdsource";
+import { useListMotion } from "@/hooks/useListMotion";
+import { useDialog } from "@/hooks/useDialog";
+import { useEntrance } from "@/hooks/useEntrance";
+import {
+  DashboardCardsSkeleton,
+  DashboardTableSkeleton,
+} from "@/components/dashboard/DashboardSkeletons";
 
-const PAGE_SIZE = 100;
+/** The most the API returns at once */
+const MAX_ENTRIES = 5000;
 
 // Shared formatters for audit log values and dates (used by table, cards, and modal)
 function formatAuditValue(value: string | number | boolean | string[] | null): string {
@@ -79,7 +87,7 @@ function AuditChangeCell({ log }: { log: AuditLog }) {
         {formatAuditValue(log.oldValue)}
       </span>
       <span className="text-[rgb(var(--text-muted))]">→</span>
-      <span className="text-[#107c10] truncate max-w-[100px]">
+      <span className="text-link truncate max-w-[100px]">
         {formatAuditValue(log.newValue)}
       </span>
     </div>
@@ -88,7 +96,6 @@ function AuditChangeCell({ log }: { log: AuditLog }) {
 
 export default function AuditPage() {
   const [logs, setLogs] = useState<AuditLog[]>([]);
-  const [filteredLogs, setFilteredLogs] = useState<AuditLog[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState<string>("all");
   const [fieldFilter, setFieldFilter] = useState<string>("all");
@@ -97,12 +104,14 @@ export default function AuditPage() {
   const [showFilters, setShowFilters] = useState(false);
   const [selectedLog, setSelectedLog] = useState<AuditLog | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
+  const tableRef = useListMotion(currentPage);
+  const cardsRef = useListMotion(currentPage);
   const [itemsPerPage] = useState(10);
   const [loading, setLoading] = useState(true);
+  const entrance = useEntrance(loading);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
-  const [hasMore, setHasMore] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [truncated, setTruncated] = useState(false);
 
   // Debounce search query
   const debouncedSearchQuery = useDebounce(searchQuery, 400);
@@ -152,83 +161,50 @@ export default function AuditPage() {
     }
   }, [fieldFilter, fieldFilterOptions]);
 
-  // Fetch audit logs from API (initial load or retry)
+  // Fetch every entry, so search, filters and sorting cover the whole log.
+  // Live updates refetch quietly and leave what's on screen until they arrive.
   useEffect(() => {
+    let stale = false;
     const fetchLogs = async () => {
-      setLoading(true);
-      setFetchError(null);
       try {
-        const response = await fetch(
-          `/api/audit-logs?limit=${PAGE_SIZE}&skip=0`
-        );
+        const response = await fetch(`/api/audit-logs?limit=${MAX_ENTRIES}`);
         const data = await response.json().catch(() => ({}));
+        if (stale) return;
         if (response.ok) {
-          const logList = data.logs || [];
-          setLogs(logList);
-          setFilteredLogs(logList);
-          setHasMore(data.hasMore === true);
+          setLogs(data.logs || []);
+          setTruncated(data.hasMore === true);
           setFetchError(null);
-          safeLog.info("Audit logs loaded", { count: logList.length, hasMore: data.hasMore });
         } else {
           const message =
             typeof data?.error === "string" ? data.error : "Failed to load audit logs.";
           setFetchError(message);
-          setLogs([]);
-          setFilteredLogs([]);
-          setHasMore(false);
           safeLog.error("Failed to fetch audit logs", { status: response.status, error: message });
         }
       } catch (error) {
+        if (stale) return;
         setFetchError("Unable to load audit logs. Please try again.");
-        setLogs([]);
-        setFilteredLogs([]);
-        setHasMore(false);
         safeLog.error("Error fetching audit logs:", error);
       } finally {
-        setLoading(false);
+        if (!stale) setLoading(false);
       }
     };
 
     fetchLogs();
+    return () => {
+      stale = true;
+    };
   }, [retryCount]);
 
   // Real-time: refetch audit logs when corrections, game submissions, or FAQ submissions are reviewed
-  usePusherChannel(PUSHER_EVENTS.SUBMISSIONS_UPDATED, () =>
-    setRetryCount((c) => c + 1)
-  );
-  usePusherChannel(PUSHER_EVENTS.GAME_SUBMISSIONS_UPDATED, () =>
-    setRetryCount((c) => c + 1)
-  );
-  usePusherChannel(PUSHER_EVENTS.FAQ_SUBMISSIONS_UPDATED, () =>
-    setRetryCount((c) => c + 1)
-  );
-
-  const loadMore = async () => {
-    if (loadingMore || !hasMore || logs.length === 0) return;
-    setLoadingMore(true);
-    try {
-      const response = await fetch(
-        `/api/audit-logs?limit=${PAGE_SIZE}&skip=${logs.length}`
-      );
-      const data = await response.json().catch(() => ({}));
-      if (response.ok && Array.isArray(data.logs)) {
-        const nextLogs = data.logs as AuditLog[];
-        setLogs((prev) => [...prev, ...nextLogs]);
-        setHasMore(data.hasMore === true);
-        safeLog.info("Audit logs load more", { added: nextLogs.length });
-      } else {
-        setHasMore(false);
-      }
-    } catch (error) {
-      safeLog.error("Error loading more audit logs:", error);
-      setHasMore(false);
-    } finally {
-      setLoadingMore(false);
-    }
-  };
+  const refetch = () => setRetryCount((c) => c + 1);
+  usePusherChannel(PUSHER_EVENTS.SUBMISSIONS_UPDATED, refetch);
+  usePusherChannel(PUSHER_EVENTS.GAME_SUBMISSIONS_UPDATED, refetch);
+  usePusherChannel(PUSHER_EVENTS.FAQ_SUBMISSIONS_UPDATED, refetch);
+  usePusherChannel(PUSHER_EVENTS.GAMES_UPDATED, refetch);
+  usePusherChannel(PUSHER_EVENTS.FAQ_UPDATED, refetch);
 
   // Filter and sort logs
-  useEffect(() => {
+  const filteredLogs = useMemo(() => {
     let filtered = [...logs];
 
     // Search filter (using debounced value)
@@ -283,16 +259,22 @@ export default function AuditPage() {
         }
       }
 
-      return sortOrder === "asc" ? -comparison : comparison;
+      return sortOrder === "asc" ? comparison : -comparison;
     });
 
-    setFilteredLogs(filtered);
-    // Reset to page 1 when filters change
-    setCurrentPage(1);
+    return filtered;
   }, [logs, debouncedSearchQuery, roleFilter, fieldFilter, sortBy, sortOrder]);
+
+  // A new search or sort starts at page 1. New entries leave you where you are.
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [debouncedSearchQuery, roleFilter, fieldFilter, sortBy, sortOrder]);
 
   // Calculate pagination
   const totalPages = Math.ceil(filteredLogs.length / itemsPerPage);
+  useEffect(() => {
+    if (totalPages > 0 && currentPage > totalPages) setCurrentPage(totalPages);
+  }, [currentPage, totalPages]);
   const startIndex = (currentPage - 1) * itemsPerPage;
   const endIndex = startIndex + itemsPerPage;
   const paginatedLogs = filteredLogs.slice(startIndex, endIndex);
@@ -314,7 +296,7 @@ export default function AuditPage() {
         <div className="max-w-7xl mx-auto">
           <DashboardPageHeader
             title="Audit Log"
-            subtitle="History of all review decisions: corrections (approved, modified, or rejected), game submissions (approved or rejected), and FAQ submissions (approved or rejected)."
+            subtitle="Review decisions on corrections, game submissions and FAQ submissions, plus games and FAQs changed directly by admins."
           />
 
           {/* Search and Controls */}
@@ -328,7 +310,7 @@ export default function AuditPage() {
                   placeholder="Search by game, user, field, or notes..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-10 pr-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-[#107c10] focus:outline-none"
+                  className="w-full pl-10 pr-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-link focus:outline-none"
                 />
               </div>
               <button
@@ -337,7 +319,7 @@ export default function AuditPage() {
                   setRoleFilter("all");
                   setFieldFilter("all");
                 }}
-                className="px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-[#107c10] transition-colors whitespace-nowrap"
+                className="px-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-link transition-colors whitespace-nowrap"
               >
                 Clear Filters
               </button>
@@ -351,7 +333,7 @@ export default function AuditPage() {
                 placeholder="Search by game, user, field, or notes..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-10 pr-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-[#107c10] focus:outline-none"
+                className="w-full pl-10 pr-4 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] focus:border-link focus:outline-none"
               />
             </div>
 
@@ -363,7 +345,7 @@ export default function AuditPage() {
                 fieldFilter !== "all" ||
                 sortBy !== "date" ||
                 sortOrder !== "desc"
-                  ? "bg-[#107c10]/15 border-[#107c10]/40 text-[rgb(var(--text-primary))]"
+                  ? "bg-olive/15 border-link/40 text-[rgb(var(--text-primary))]"
                   : "bg-[rgb(var(--bg-card-alt))] border-[rgb(var(--border-color))] text-[rgb(var(--text-primary))]"
               }`}
             >
@@ -373,7 +355,7 @@ export default function AuditPage() {
                 fieldFilter !== "all" ||
                 sortBy !== "date" ||
                 sortOrder !== "desc") && (
-                <span className="bg-[#107c10] text-white text-[10px] font-bold rounded-full px-1.5 py-0.5">
+                <span className="bg-olive text-white text-[10px] font-bold rounded-full px-1.5 py-0.5">
                   On
                 </span>
               )}
@@ -421,7 +403,7 @@ export default function AuditPage() {
                   onClick={() =>
                     setSortOrder(sortOrder === "asc" ? "desc" : "asc")
                   }
-                  className="ml-auto px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-[#107c10] transition-colors flex items-center justify-center gap-2 whitespace-nowrap"
+                  className="ml-auto px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-link transition-colors flex items-center justify-center gap-2 whitespace-nowrap"
                 >
                   {sortOrder === "desc" ? (
                     <>
@@ -482,7 +464,7 @@ export default function AuditPage() {
                     onClick={() =>
                       setSortOrder(sortOrder === "asc" ? "desc" : "asc")
                     }
-                    className="w-full sm:flex-1 px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-[#107c10] transition-colors flex items-center justify-center gap-2"
+                    className="w-full sm:flex-1 px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-link transition-colors flex items-center justify-center gap-2"
                   >
                     {sortOrder === "desc" ? (
                       <>
@@ -502,7 +484,7 @@ export default function AuditPage() {
                       setRoleFilter("all");
                       setFieldFilter("all");
                     }}
-                    className="w-full sm:flex-1 px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-[#107c10] transition-colors"
+                    className="w-full sm:flex-1 px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-link transition-colors"
                   >
                     Clear Filters
                   </button>
@@ -514,34 +496,45 @@ export default function AuditPage() {
           {fetchError && (
             <DashboardErrorBanner
               message={fetchError}
-              onRetry={() => setRetryCount((c) => c + 1)}
+              onRetry={() => {
+                setLoading(true);
+                refetch();
+              }}
             />
           )}
 
           {/* Results Count */}
           {!fetchError && (
             <div className="text-[rgb(var(--text-secondary))] text-sm mb-4">
-              Showing {startIndex + 1}-{Math.min(endIndex, filteredLogs.length)}{" "}
-              of {filteredLogs.length} changes
-              {filteredLogs.length !== logs.length &&
-                ` (filtered from ${logs.length} total)`}
+              {loading ? (
+                <span className="text-[rgb(var(--text-muted))]">Loading changes…</span>
+              ) : (
+                <>
+                  Showing {filteredLogs.length ? startIndex + 1 : 0}-
+                  {Math.min(endIndex, filteredLogs.length)} of {filteredLogs.length} changes
+                  {filteredLogs.length !== logs.length &&
+                    ` (filtered from ${logs.length} total)`}
+                  {truncated && `. Only the newest ${MAX_ENTRIES} entries are loaded.`}
+                </>
+              )}
             </div>
           )}
 
           {/* Audit Log Table - Desktop */}
-          <div className="hidden lg:block bg-[rgb(var(--bg-card))] rounded-lg border border-[rgb(var(--border-color))] overflow-hidden">
+          <div ref={tableRef} className="hidden lg:block bg-[rgb(var(--bg-card))] rounded-lg border border-[rgb(var(--border-color))] overflow-hidden">
             {loading ? (
-              <div className="p-12 text-center">
-                <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-[#107c10] mx-auto mb-4"></div>
-                <p className="text-[rgb(var(--text-secondary))]">Loading audit logs...</p>
-              </div>
+              <DashboardTableSkeleton
+                columns={["Game", "Field", "Change", "Submitted By", "Reviewed By", "Date", "Actions"]}
+              />
             ) : paginatedLogs.length === 0 ? (
               <DashboardEmptyState
                 icon={<FaHistory className="mx-auto" size={48} />}
                 title={
                   logs.length > 0 && (debouncedSearchQuery || roleFilter !== "all" || fieldFilter !== "all")
                     ? "No logs match the current filters."
-                    : "No audit logs found"
+                    : fetchError
+                      ? "Couldn't load the log"
+                      : "No audit logs found"
                 }
                 description={
                   logs.length > 0 && (debouncedSearchQuery || roleFilter !== "all" || fieldFilter !== "all")
@@ -692,7 +685,7 @@ export default function AuditPage() {
                       <th className="px-4 py-3 text-center">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-gray-700">
+                  <tbody className={`divide-y divide-[rgb(var(--border-color))] ${entrance}`}>
                     {paginatedLogs.map((log) => (
                       <tr
                         key={log.id}
@@ -701,7 +694,7 @@ export default function AuditPage() {
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-2">
                             <FaGamepad
-                              className="text-[#107c10] flex-shrink-0"
+                              className="text-link flex-shrink-0"
                               size={12}
                             />
                             <span className="text-[rgb(var(--text-primary))] text-sm truncate max-w-[150px]">
@@ -721,7 +714,7 @@ export default function AuditPage() {
                           {log.submittedBy && log.submittedByName ? (
                             <Link
                               href={`/profile/${log.submittedBy}`}
-                              className="text-[#107c10] hover:text-[#0d6b0d] hover:underline text-sm"
+                              className="text-link hover:text-link-hover hover:underline text-sm"
                             >
                               {log.submittedByName}
                             </Link>
@@ -747,7 +740,7 @@ export default function AuditPage() {
                         <td className="px-4 py-3 text-center">
                           <button
                             onClick={() => setSelectedLog(log)}
-                            className="text-[#107c10] hover:text-[#0d6b0d] text-xs"
+                            className="text-link hover:text-link-hover text-xs"
                           >
                             Details
                           </button>
@@ -761,19 +754,18 @@ export default function AuditPage() {
           </div>
 
           {/* Audit Log List - Mobile/Tablet */}
-          <div className="lg:hidden space-y-3 mb-6">
+          <div ref={cardsRef} className={`lg:hidden space-y-3 mb-6 ${entrance}`}>
             {loading ? (
-              <div className="bg-[rgb(var(--bg-card))] rounded-lg p-12 text-center">
-                <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-[#107c10] mx-auto mb-4"></div>
-                <p className="text-[rgb(var(--text-secondary))]">Loading audit logs...</p>
-              </div>
+              <DashboardCardsSkeleton />
             ) : paginatedLogs.length === 0 ? (
               <DashboardEmptyState
                 icon={<FaHistory className="mx-auto" size={48} />}
                 title={
                   logs.length > 0 && (debouncedSearchQuery || roleFilter !== "all" || fieldFilter !== "all")
                     ? "No logs match the current filters."
-                    : "No audit logs found"
+                    : fetchError
+                      ? "Couldn't load the log"
+                      : "No audit logs found"
                 }
                 description={
                   logs.length > 0 && (debouncedSearchQuery || roleFilter !== "all" || fieldFilter !== "all")
@@ -815,7 +807,7 @@ export default function AuditPage() {
                     setCurrentPage((prev) => Math.max(1, prev - 1))
                   }
                   disabled={currentPage === 1}
-                  className="px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-[#107c10] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-link transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Previous
                 </button>
@@ -837,8 +829,8 @@ export default function AuditPage() {
                         onClick={() => setCurrentPage(pageNum)}
                         className={`px-3 py-2 rounded-lg border transition-colors ${
                           currentPage === pageNum
-                            ? "bg-[#107c10] text-white border-[#107c10]"
-                            : "bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] border-[rgb(var(--border-color))] hover:border-[#107c10]"
+                            ? "bg-olive text-white border-link"
+                            : "bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] border-[rgb(var(--border-color))] hover:border-link"
                         }`}
                       >
                         {pageNum}
@@ -851,31 +843,11 @@ export default function AuditPage() {
                     setCurrentPage((prev) => Math.min(totalPages, prev + 1))
                   }
                   disabled={currentPage === totalPages}
-                  className="px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-[#107c10] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="px-4 py-2 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-link transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Next
                 </button>
               </div>
-            </div>
-          )}
-
-          {/* Load more */}
-          {!fetchError && hasMore && !loading && (
-            <div className="flex justify-center mt-6">
-              <button
-                onClick={loadMore}
-                disabled={loadingMore}
-                className="px-6 py-3 bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg border border-[rgb(var(--border-color))] hover:border-[#107c10] transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-              >
-                {loadingMore ? (
-                  <>
-                    <span className="animate-spin rounded-full h-4 w-4 border-b-2 border-[#107c10] block" />
-                    Loading…
-                  </>
-                ) : (
-                  "Load more"
-                )}
-              </button>
             </div>
           )}
 
@@ -915,11 +887,10 @@ function AuditLogCard({
         <div className="flex items-center gap-2 text-xs">
           {/* Game + Field */}
           <div className="flex items-center gap-1.5 min-w-0 flex-1">
-            <FaGamepad className="text-[#107c10] flex-shrink-0" size={12} />
+            <FaGamepad className="text-link flex-shrink-0" size={12} />
             <span className="text-[rgb(var(--text-primary))] font-medium truncate">
               {log.gameTitle}
             </span>
-            <span className="text-[rgb(var(--text-muted))] hidden sm:inline">·</span>
             <span className="text-blue-600 dark:text-blue-500 truncate hidden sm:inline">
               {getFieldDisplayName(log.field)}
             </span>
@@ -937,7 +908,7 @@ function AuditLogCard({
                 {log.submittedBy ? (
                   <Link
                     href={`/profile/${log.submittedBy}`}
-                    className="hidden lg:inline truncate max-w-[80px] text-[#107c10] hover:text-[#0d6b0d] hover:underline"
+                    className="hidden lg:inline truncate max-w-[80px] text-link hover:text-link-hover hover:underline"
                     title={`Submitted by ${log.submittedByName}`}
                   >
                     {log.submittedByName}
@@ -960,14 +931,13 @@ function AuditLogCard({
             >
               {log.changedByName}
             </span>
-            <span className="hidden sm:inline">·</span>
             <span>{formatAuditDate(log.changedAt)}</span>
           </div>
 
           {/* Details button */}
           <button
             onClick={onViewDetails}
-            className="text-[#107c10] hover:text-[#0d6b0d] text-xs flex-shrink-0"
+            className="text-link hover:text-link-hover text-xs flex-shrink-0"
           >
             Details
           </button>
@@ -986,7 +956,7 @@ function AuditLogCard({
               {log.submittedBy ? (
                 <Link
                   href={`/profile/${log.submittedBy}`}
-                  className="text-[#107c10] hover:text-[#0d6b0d] hover:underline"
+                  className="text-link hover:text-link-hover hover:underline"
                 >
                   {log.submittedByName}
                 </Link>
@@ -1035,7 +1005,7 @@ function AuditDetailModal({
   const renderValue = (value: string | number | boolean | string[] | null, isNew = false) => {
     const formatted = formatValueForDisplay(value);
     const textClass = isNew
-      ? "text-[#107c10] text-sm"
+      ? "text-link text-sm"
       : "text-[rgb(var(--text-secondary))] text-sm";
     if (Array.isArray(formatted)) {
       return (
@@ -1056,25 +1026,32 @@ function AuditDetailModal({
     );
   };
 
+  const dialogRef = useDialog(true, onClose);
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 dark:bg-black/75 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center modal-scrim p-4"
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="audit-modal-title"
         className="bg-[rgb(var(--bg-card))] rounded-lg max-w-2xl w-full max-h-[90vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="sticky top-0 bg-[rgb(var(--bg-card))] border-b border-[rgb(var(--border-color))] p-6 flex items-start justify-between">
           <div>
-            <h2 className="text-xl font-bold text-[rgb(var(--text-primary))] mb-1">
+            <h2 id="audit-modal-title" className="text-xl font-bold text-[rgb(var(--text-primary))] mb-1">
               Change Details
             </h2>
             <p className="text-[rgb(var(--text-secondary))] text-sm">{log.gameTitle}</p>
           </div>
           <button
             onClick={onClose}
+            aria-label="Close"
             className="text-[rgb(var(--text-secondary))] hover:text-[rgb(var(--text-primary))] text-2xl"
           >
             ×
@@ -1105,10 +1082,10 @@ function AuditDetailModal({
               {log.outcome === "rejected" ? "Outcome" : "New Value"}
             </h3>
             <div
-              className={`bg-[rgb(var(--bg-card-alt))] rounded-lg p-3 border-l-4 max-h-[40vh] overflow-y-auto ${
+              className={`bg-[rgb(var(--bg-card-alt))] rounded-lg p-3 border max-h-[40vh] overflow-y-auto ${
                 log.outcome === "rejected"
                   ? "border-red-500 dark:border-red-400"
-                  : "border-[#107c10]"
+                  : "border-link"
               }`}
             >
               {log.outcome === "rejected" ? (
@@ -1127,7 +1104,7 @@ function AuditDetailModal({
                 {log.submittedBy ? (
                   <Link
                     href={`/profile/${log.submittedBy}`}
-                    className="text-[#107c10] hover:text-[#0d6b0d] hover:underline"
+                    className="text-link hover:text-link-hover hover:underline"
                   >
                     {log.submittedByName}
                   </Link>
@@ -1143,10 +1120,10 @@ function AuditDetailModal({
             <h3 className="text-sm text-[rgb(var(--text-muted))] mb-2">Reviewed By</h3>
             <div className="bg-[rgb(var(--bg-card-alt))] rounded-lg p-3 flex items-center gap-2">
               {getRoleIcon(log.changedByRole)}
-              {log.changedBy ? (
+              {log.changedBy && log.changedBy !== "deleted" ? (
                 <Link
                   href={`/profile/${log.changedBy}`}
-                  className="text-[#107c10] hover:text-[#0d6b0d] hover:underline"
+                  className="text-link hover:text-link-hover hover:underline"
                 >
                   {log.changedByName}
                 </Link>
@@ -1202,7 +1179,7 @@ function AuditDetailModal({
         <div className="sticky bottom-0 bg-[rgb(var(--bg-card))] border-t border-[rgb(var(--border-color))] p-6">
           <button
             onClick={onClose}
-            className="w-full px-4 py-2 bg-[#107c10] hover:bg-[#0d6b0d] text-white rounded-lg transition-colors"
+            className="w-full px-4 py-2 bg-olive hover:bg-olive-hover text-white rounded-lg transition-colors"
           >
             Close
           </button>

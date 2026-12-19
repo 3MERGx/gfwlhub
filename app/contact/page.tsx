@@ -1,288 +1,269 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
+import { FaDiscord, FaReddit, FaSearch, FaTimes } from "react-icons/fa";
+import GameImage from "@/components/GameImage";
+import SearchCoverThumb from "@/components/SearchCoverThumb";
 import {
-  FaDiscord,
-  FaReddit,
-  FaSearch,
-  FaTimes,
-  FaChevronLeft,
-  FaChevronRight,
-} from "react-icons/fa";
-import Accordion from "@/components/Accordion";
+  accountColumnClass,
+  accountPageClass,
+  sectionClass,
+} from "@/components/AccountPage";
 import { Game } from "@/data/games";
 import { safeLog } from "@/lib/security";
 
+const HUB_DISCORD = "https://discord.gg/PR75T8xMWS";
+/** Always shown first, in its own spot */
+const FEATURED_SLUG = "shadowrun";
+
+const PLATFORMS = {
+  discord: {
+    label: "Discord",
+    Icon: FaDiscord,
+    color: "bg-[#5865F2] hover:bg-[#4752C4]",
+  },
+  reddit: {
+    label: "Reddit",
+    Icon: FaReddit,
+    color: "bg-[#FF4500] hover:bg-[#E03D00]",
+  },
+};
+
+function CommunityLink({
+  platform,
+  href,
+  game,
+  withText = false,
+}: {
+  platform: keyof typeof PLATFORMS;
+  href: string;
+  game: string;
+  withText?: boolean;
+}) {
+  const { label, Icon, color } = PLATFORMS[platform];
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={`${game} on ${label}`}
+      title={label}
+      className={`inline-flex h-11 min-w-11 items-center justify-center gap-2 rounded-lg text-sm font-medium text-white transition-colors ${color} ${withText ? "px-4" : ""}`}
+    >
+      <Icon size={18} aria-hidden />
+      {withText && label}
+    </a>
+  );
+}
+
+/** The title, linking to the game's page when it has one. */
+function GameTitle({ game, className }: { game: Game; className: string }) {
+  return game.featureEnabled ? (
+    <Link href={`/games/${game.slug}`} className={`hover:text-link ${className}`}>
+      {game.title}
+    </Link>
+  ) : (
+    <span className={className}>{game.title}</span>
+  );
+}
+
 export default function Contact() {
   const [searchQuery, setSearchQuery] = useState("");
-  const [currentCommunityPage, setCurrentCommunityPage] = useState(1);
   const [games, setGames] = useState<Game[]>([]);
-  const [loading, setLoading] = useState(true);
-  const communitiesPerPage = 5; // Or any number you prefer
+  const [state, setState] = useState<"loading" | "error" | "ready">("loading");
 
-  // Fetch games from MongoDB
-  useEffect(() => {
-    async function fetchGames() {
-      try {
-        const response = await fetch("/api/games");
-        if (response.ok) {
-          const data = await response.json();
-          setGames(data);
-        } else {
-          safeLog.error("Failed to fetch games");
-        }
-      } catch (error) {
-        safeLog.error("Error fetching games:", error);
-      } finally {
-        setLoading(false);
-      }
+  const fetchGames = useCallback(async () => {
+    setState("loading");
+    try {
+      const response = await fetch("/api/games");
+      if (!response.ok) throw new Error(`Status ${response.status}`);
+      setGames(await response.json());
+      setState("ready");
+    } catch (error) {
+      safeLog.error("Error fetching games:", error);
+      setState("error");
     }
-    fetchGames();
   }, []);
 
-  // Filter games that have community links
-  const gamesWithCommunities = games.filter(
-    (game) => game.discordLink || game.redditLink
-  );
-
-  // Filter based on search query (applied to gamesWithCommunities)
-  const searchedGames = gamesWithCommunities.filter(
-    (game) =>
-      game.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (game.description &&
-        game.description.toLowerCase().includes(searchQuery.toLowerCase())) // Check if description exists
-  );
-
-  // Pagination logic for game communities (applied to searchedGames)
-  const indexOfLastCommunity = currentCommunityPage * communitiesPerPage;
-  const indexOfFirstCommunity = indexOfLastCommunity - communitiesPerPage;
-  // These are the games to display in the accordion for the current page
-  const currentDisplayCommunities = searchedGames.slice(
-    indexOfFirstCommunity,
-    indexOfLastCommunity
-  );
-  // Total pages should be based on the searched (filtered) games
-  const totalCommunityPages = Math.ceil(
-    searchedGames.length / communitiesPerPage
-  );
-
-  const clearSearch = () => {
-    setSearchQuery("");
-    setCurrentCommunityPage(1); // Reset to first page when search is cleared
-  };
-
-  // Reset to first page when search query changes
   useEffect(() => {
-    setCurrentCommunityPage(1);
-  }, [searchQuery]);
+    fetchGames();
+  }, [fetchGames]);
 
-  if (loading) {
-    return (
-      <div className="container mx-auto px-4 py-8">
-        <div className="max-w-4xl mx-auto">
-          <div className="bg-[rgb(var(--bg-card))] p-8 rounded-lg shadow-xl">
-            <div className="text-center text-[rgb(var(--text-primary))]">Loading...</div>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const query = searchQuery.trim().toLowerCase();
+  const matches = games
+    .filter((game) => game.discordLink || game.redditLink)
+    .filter((game) => game.title.toLowerCase().includes(query))
+    .sort((a, b) => a.title.localeCompare(b.title));
+  const featured = matches.find((game) => game.slug === FEATURED_SLUG);
+  const others = matches.filter((game) => game.slug !== FEATURED_SLUG);
 
   return (
-    <div className="container mx-auto px-4 py-8">
-      <div className="max-w-4xl mx-auto">
-        <div className="bg-[rgb(var(--bg-card))] p-8 rounded-lg shadow-xl mb-8">
-          <h1 className="text-3xl font-bold mb-6 text-center text-[rgb(var(--text-primary))]">
-            Game Communities
-          </h1>
+    <div className={accountPageClass}>
+      <div className={accountColumnClass}>
+        <h1 className="text-2xl md:text-3xl font-bold text-[rgb(var(--text-primary))] mb-1">
+          Communities
+        </h1>
+        <p className="mb-4 text-sm text-[rgb(var(--text-secondary))]">
+          Need help with GFWL?{" "}
+          <a
+            href={HUB_DISCORD}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-link underline underline-offset-2 hover:text-link-hover"
+          >
+            Join our Discord
+          </a>
+          .
+        </p>
 
-          <section className="mb-12">
-            <div className="bg-[rgb(var(--bg-card-alt))] p-6 rounded-lg shadow-md border border-[#107c10]">
-              <h2 className="text-2xl font-bold mb-4 text-[rgb(var(--text-primary))]">
-                GFWL Hub Discord
-              </h2>
-              <p className="mb-6 text-[rgb(var(--text-secondary))]">
-                Join our main Discord server to get help with GFWL issues, share
-                your experiences, and connect with other players.
-              </p>
-              <div className="flex justify-center">
-                <Link
-                  href="https://discord.gg/PR75T8xMWS"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="bg-[#5865F2] hover:bg-[#4752C4] text-white px-6 py-3 rounded-md transition-colors inline-flex items-center"
-                >
-                  <FaDiscord className="mr-2" size={20} />
-                  Join Discord Server
-                </Link>
-              </div>
-            </div>
-          </section>
-
-          <section>
-            <h2 className="text-2xl font-bold mb-2 text-[rgb(var(--text-primary))]">
-              Game-Specific Communities
-            </h2>
-            <p className="mb-6 text-sm text-[rgb(var(--text-secondary))]">
-              These Discord and Reddit links come from each game&apos;s detail
-              page. Know a community that&apos;s missing? Find the game under{" "}
-              <Link
-                href="/supported-games"
-                className="text-[#107c10] underline underline-offset-2 hover:text-[#0e6b0e]"
-              >
-                Supported Games
-              </Link>
-              , open its page, and submit a correction with the Discord or Reddit
-              link.
+        {state === "loading" ? (
+          <div aria-busy="true" aria-label="Loading communities" className="space-y-2">
+            {Array.from({ length: 6 }, (_, i) => (
+              <div
+                key={i}
+                className="h-16 animate-pulse rounded-xl bg-[rgb(var(--bg-card))]"
+              />
+            ))}
+          </div>
+        ) : state === "error" ? (
+          <div role="alert" className={`${sectionClass} text-center`}>
+            <p className="mb-3 text-[rgb(var(--text-secondary))]">
+              The communities couldn&apos;t be loaded.
             </p>
+            <button
+              type="button"
+              onClick={fetchGames}
+              className="h-11 rounded-lg bg-olive px-5 text-white hover:bg-olive-hover"
+            >
+              Try again
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="relative mb-4">
+              <FaSearch
+                className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[rgb(var(--text-muted))]"
+                aria-hidden
+              />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search games..."
+                aria-label="Search game communities"
+                className="h-11 w-full rounded-lg border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card))] pl-10 pr-11 text-[rgb(var(--text-primary))] focus:border-link focus:outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  aria-label="Clear search"
+                  className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center text-[rgb(var(--text-muted))] hover:text-[rgb(var(--text-primary))]"
+                >
+                  <FaTimes />
+                </button>
+              )}
+            </div>
 
-            {gamesWithCommunities.length > 0 ? (
-              <>
-                <div className="mb-6">
-                  <div className="relative">
-                    <input
-                      type="text"
-                      placeholder="Search game communities..."
-                      className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] border border-[rgb(var(--border-color))] rounded-md py-2 px-4 pl-10 pr-10 focus:outline-none focus:border-[#107c10]"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                    />
-                    <FaSearch className="absolute left-3 top-3 text-[rgb(var(--text-muted))]" />
-                    {searchQuery && (
-                      <button
-                        onClick={clearSearch}
-                        className="absolute right-3 top-3 text-[rgb(var(--text-muted))] hover:text-[rgb(var(--text-primary))]"
-                        aria-label="Clear search"
-                      >
-                        <FaTimes />
-                      </button>
+            {featured && (
+              <article className="mb-4 flex gap-4 rounded-xl border border-link/60 bg-[rgb(var(--bg-card))] p-4">
+                <div className="relative aspect-[3/4] w-24 shrink-0 self-start overflow-hidden rounded-lg bg-[rgb(var(--bg-card-alt))] sm:w-32">
+                  <GameImage
+                    src={featured.imageUrl}
+                    alt={`${featured.title} cover art`}
+                    fill
+                    priority
+                  />
+                </div>
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <h2 className="flex flex-wrap items-center gap-2 text-xl font-bold text-[rgb(var(--text-primary))]">
+                    <GameTitle game={featured} className="" />
+                    <span className="rounded-md bg-olive px-2 py-0.5 text-xs font-medium text-white">
+                      Featured
+                    </span>
+                  </h2>
+                  {featured.description && (
+                    <p className="mt-2 text-sm text-[rgb(var(--text-secondary))]">
+                      {featured.description}
+                    </p>
+                  )}
+                  <div className="mt-auto flex flex-wrap gap-2 pt-3">
+                    {featured.discordLink && (
+                      <CommunityLink
+                        platform="discord"
+                        href={featured.discordLink}
+                        game={featured.title}
+                        withText
+                      />
+                    )}
+                    {featured.redditLink && (
+                      <CommunityLink
+                        platform="reddit"
+                        href={featured.redditLink}
+                        game={featured.title}
+                        withText
+                      />
                     )}
                   </div>
                 </div>
-
-                {currentDisplayCommunities.length > 0 ? (
-                  <div className="space-y-4">
-                    {currentDisplayCommunities.map((game) => (
-                      <Accordion
-                        key={game.slug}
-                        title={game.title}
-                        content={
-                          <div>
-                            {game.description && (
-                              <p className="mb-4 text-[rgb(var(--text-secondary))]">
-                                {game.description}
-                              </p>
-                            )}
-                            <div className="flex flex-wrap gap-4">
-                              {game.discordLink && (
-                                <Link
-                                  href={game.discordLink}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="bg-[#5865F2] hover:bg-[#4752C4] text-white px-4 py-2 rounded-md transition-colors inline-flex items-center"
-                                >
-                                  <FaDiscord className="mr-2" />
-                                  Discord Community
-                                </Link>
-                              )}
-                              {game.redditLink && (
-                                <Link
-                                  href={game.redditLink}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="bg-[#FF4500] hover:bg-[#E03D00] text-white px-4 py-2 rounded-md transition-colors inline-flex items-center"
-                                >
-                                  <FaReddit className="mr-2" />
-                                  Reddit Community
-                                </Link>
-                              )}
-                            </div>
-                          </div>
-                        }
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  <div className="bg-[rgb(var(--bg-card-alt))] p-6 rounded-lg text-center">
-                    <p className="text-[rgb(var(--text-secondary))]">
-                      No game communities found matching your search.
-                    </p>
-                  </div>
-                )}
-
-                {searchedGames.length > communitiesPerPage && (
-                  <div className="mt-6 flex flex-col md:flex-row md:items-center md:justify-between">
-                    <div className="text-[rgb(var(--text-secondary))] text-sm mb-2 md:mb-0">
-                      Showing {indexOfFirstCommunity + 1}-
-                      {Math.min(indexOfLastCommunity, searchedGames.length)} of{" "}
-                      {searchedGames.length} communities
-                    </div>
-                    <div className="flex justify-center items-center space-x-2">
-                      <button
-                        onClick={() =>
-                          setCurrentCommunityPage(currentCommunityPage - 1)
-                        }
-                        disabled={currentCommunityPage === 1}
-                        className={`p-2 rounded-full ${
-                          currentCommunityPage === 1
-                            ? "bg-gray-700 text-gray-400 cursor-not-allowed"
-                            : "bg-[#107c10] text-white hover:bg-[#0e6b0e]"
-                        }`}
-                        aria-label="Previous page"
-                      >
-                        <FaChevronLeft size={16} />
-                      </button>
-                      {Array.from(
-                        { length: totalCommunityPages },
-                        (_, i) => i + 1
-                      ).map((page) => (
-                        <button
-                          key={page}
-                          onClick={() => setCurrentCommunityPage(page)}
-                          className={`w-8 h-8 rounded-full text-sm ${
-                            currentCommunityPage === page
-                              ? "bg-[#107c10] text-white"
-                              : "bg-[#2d2d2d] text-gray-300 hover:bg-[#3d3d3d]"
-                          }`}
-                          aria-label={`Page ${page}`}
-                          aria-current={
-                            currentCommunityPage === page ? "page" : undefined
-                          }
-                        >
-                          {page}
-                        </button>
-                      ))}
-                      <button
-                        onClick={() =>
-                          setCurrentCommunityPage(currentCommunityPage + 1)
-                        }
-                        disabled={
-                          currentCommunityPage === totalCommunityPages
-                        }
-                        className={`p-2 rounded-full ${
-                          currentCommunityPage === totalCommunityPages
-                            ? "bg-gray-700 text-gray-400 cursor-not-allowed"
-                            : "bg-[#107c10] text-white hover:bg-[#0e6b0e]"
-                        }`}
-                        aria-label="Next page"
-                      >
-                        <FaChevronRight size={16} />
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </>
-            ) : (
-              <div className="bg-[rgb(var(--bg-card-alt))] p-6 rounded-lg text-center">
-                <p className="text-[rgb(var(--text-secondary))]">
-                  No game communities listed yet. Open a game page and submit a
-                  Discord or Reddit correction to get yours added.
-                </p>
-              </div>
+              </article>
             )}
-          </section>
-        </div>
+
+            {others.length > 0 && (
+              <ul className="divide-y divide-[rgb(var(--border-color))] rounded-xl border border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card))]">
+                {others.map((game) => (
+                  <li key={game.slug} className="flex items-center gap-3 px-3 py-2">
+                    <SearchCoverThumb src={game.imageUrl} />
+                    <GameTitle
+                      game={game}
+                      className="min-w-0 flex-1 font-semibold leading-snug text-[rgb(var(--text-primary))]"
+                    />
+                    {/* Empty slots keep each platform in its own column */}
+                    <div className="flex shrink-0 gap-2">
+                      {game.discordLink ? (
+                        <CommunityLink
+                          platform="discord"
+                          href={game.discordLink}
+                          game={game.title}
+                        />
+                      ) : (
+                        <span className="w-11" aria-hidden />
+                      )}
+                      {game.redditLink ? (
+                        <CommunityLink
+                          platform="reddit"
+                          href={game.redditLink}
+                          game={game.title}
+                        />
+                      ) : (
+                        <span className="w-11" aria-hidden />
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {matches.length === 0 && (
+              <p className={`${sectionClass} text-center text-[rgb(var(--text-secondary))]`}>
+                {query
+                  ? "No game communities match your search."
+                  : "No game communities listed yet."}
+              </p>
+            )}
+
+            <p className="mt-4 text-sm text-[rgb(var(--text-secondary))]">
+              Missing one? Submit it as a correction from the game&apos;s page.{" "}
+              <Link
+                href="/supported-games"
+                className="text-link underline underline-offset-2 hover:text-link-hover"
+              >
+                Browse games
+              </Link>
+            </p>
+          </>
+        )}
       </div>
     </div>
   );

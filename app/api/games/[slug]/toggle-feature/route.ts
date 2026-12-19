@@ -6,6 +6,9 @@ import { revalidatePath } from "next/cache";
 import { revalidateGameDerivedPaths } from "@/lib/revalidate-game-derived-paths";
 import { validateCSRFToken } from "@/lib/csrf";
 import { triggerPusherEvent, PUSHER_EVENTS } from "@/lib/pusher-server";
+import { logAdminChange } from "@/lib/admin-audit";
+import { getGameBySlug } from "@/lib/games-service";
+import { missingRequired } from "@/lib/game-completeness";
 
 // PATCH - Toggle featureEnabled for a game (admin only)
 export async function PATCH(
@@ -82,6 +85,23 @@ export async function PATCH(
       notes: `Feature ${featureEnabled ? "enabled" : "disabled"} by admin`,
     };
 
+    const game = await gamesCollection.findOne({ slug: sanitizedSlug });
+    if (!game) {
+      return NextResponse.json({ error: "Game not found" }, { status: 404 });
+    }
+
+    // Hiding is always allowed. Going public needs the basic details, judged on
+    // what the public page would show.
+    if (featureEnabled) {
+      const missing = missingRequired((await getGameBySlug(sanitizedSlug)) ?? game);
+      if (missing.length > 0) {
+        return NextResponse.json(
+          { error: `Add the ${missing.join(", ")} before making this game public.` },
+          { status: 400 }
+        );
+      }
+    }
+
     // Update existing game document with featureEnabled flag and update history
     await gamesCollection.updateOne(
       { slug: sanitizedSlug },
@@ -98,6 +118,16 @@ export async function PATCH(
         } as any,
       }
     );
+
+    if (Boolean(game.featureEnabled) !== featureEnabled) {
+      await logAdminChange(auth.user, {
+        field: "gameVisibility",
+        title: game.title || sanitizedSlug,
+        slug: sanitizedSlug,
+        oldValue: game.featureEnabled ? "Enabled" : "Disabled",
+        newValue: featureEnabled ? "Enabled" : "Disabled",
+      });
+    }
 
     // Revalidate paths
     revalidatePath("/dashboard/games");

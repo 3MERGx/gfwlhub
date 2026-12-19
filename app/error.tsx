@@ -32,7 +32,7 @@ export default function Error({
             <button
               type="button"
               onClick={reset}
-              className="inline-flex items-center bg-[#107c10] hover:bg-[#0e6b0e] text-white px-6 py-3 rounded-md transition-colors"
+              className="inline-flex items-center bg-olive hover:bg-olive-hover text-white px-6 py-3 rounded-md transition-colors"
             >
               Try again
             </button>

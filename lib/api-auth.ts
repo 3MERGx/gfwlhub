@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getServerSession, type Session } from "next-auth";
 import { authOptions } from "@/lib/auth-config";
 import {
+  canManageOpenLive,
   canManageUsers,
   canReviewCorrections,
   getUserByEmail,
@@ -75,6 +76,17 @@ export async function requireReviewer(): Promise<AuthResult> {
     return result;
   }
   if (!canReviewCorrections(result.user)) {
+    return { ok: false, response: forbiddenResponse() };
+  }
+  return result;
+}
+
+export async function requireOpenLive(): Promise<AuthResult> {
+  const result = await requireSession();
+  if (!result.ok) {
+    return result;
+  }
+  if (!canManageOpenLive(result.user)) {
     return { ok: false, response: forbiddenResponse() };
   }
   return result;

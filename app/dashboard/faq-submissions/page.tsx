@@ -22,14 +22,19 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { CardSkeleton } from "@/components/ui/loading-skeleton";
+import { useEntrance } from "@/hooks/useEntrance";
+import {
+  DashboardInboxSkeleton,
+  DashboardPageSkeleton,
+} from "@/components/dashboard/DashboardSkeletons";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { useCSRF } from "@/hooks/useCSRF";
 import { useDebounce } from "@/hooks/useDebounce";
 import { usePusherChannel } from "@/hooks/usePusherChannel";
 import { PUSHER_EVENTS } from "@/lib/pusher-client";
 import { useToast } from "@/components/ui/toast-context";
-import { safeLog, sanitizeHtml } from "@/lib/security";
+import { safeLog } from "@/lib/security";
+import { sanitizeHtml } from "@/lib/sanitize-html";
 import type { FAQSubmission } from "@/types/faq-submission";
 import DashboardPageHeader from "@/components/dashboard/DashboardPageHeader";
 import DashboardEmptyState from "@/components/dashboard/DashboardEmptyState";
@@ -45,6 +50,8 @@ import {
 } from "@/components/dashboard/ReviewActions";
 import SubmitterHoverLink from "@/components/SubmitterHoverLink";
 import { formatReviewDateTime } from "@/lib/format-review-date";
+import { useListMotion } from "@/hooks/useListMotion";
+import { collapseRow } from "@/lib/motion";
 
 /** Extract unique href values from HTML string (e.g. answer content). */
 function extractLinksFromHtml(html: string): string[] {
@@ -70,11 +77,13 @@ export default function FAQSubmissionsPage() {
   const [sortBy, setSortBy] = useState<"date" | "submitter">("date");
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc");
   const [currentPage, setCurrentPage] = useState(1);
+  const listRef = useListMotion(currentPage);
   const [showFilters, setShowFilters] = useState(false);
   const itemsPerPage = 10;
   const [adminNotes, setAdminNotes] = useState("");
   const [isProcessing, setIsProcessing] = useState(false);
   const [isLoadingSubmissions, setIsLoadingSubmissions] = useState(true);
+  const entrance = useEntrance(isLoadingSubmissions);
   const debouncedSearchQuery = useDebounce(searchQuery, 400);
 
   // Check if user is reviewer or admin
@@ -178,6 +187,7 @@ export default function FAQSubmissionsPage() {
 
     setIsProcessing(true);
     closeReviewModal();
+    await collapseRow(submissionId);
     setSubmissions((prev) => prev.filter((s) => s.id !== submissionId));
     showToast("FAQ approved and added to the FAQ page", 3000, "success");
 
@@ -235,6 +245,7 @@ export default function FAQSubmissionsPage() {
 
     setIsProcessing(true);
     closeReviewModal();
+    await collapseRow(submissionId);
     setSubmissions((prev) => prev.filter((s) => s.id !== submissionId));
     showToast("FAQ submission rejected", 3000, "success");
 
@@ -277,14 +288,10 @@ export default function FAQSubmissionsPage() {
   if (status === "loading" || !session) {
     return (
       <DashboardLayout>
-        <div className="container mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-4 sm:py-6 md:py-8">
-          <div className="space-y-4" role="status" aria-live="polite" aria-busy="true">
-            <span className="sr-only">Loading submissions</span>
-            {Array.from({ length: 3 }).map((_, i) => (
-              <CardSkeleton key={i} />
-            ))}
-          </div>
-        </div>
+        <DashboardPageSkeleton
+          title="FAQ submissions"
+          subtitle="Review and manage user-submitted FAQs"
+        />
       </DashboardLayout>
     );
   }
@@ -308,7 +315,7 @@ export default function FAQSubmissionsPage() {
           <DashboardPageHeader
             title="FAQ submissions"
             subtitle="Review and manage user-submitted FAQs"
-            icon={<FaQuestionCircle className="text-[#107c10]" size={24} />}
+            icon={<FaQuestionCircle className="text-link" size={24} />}
           />
 
         <DashboardToolbar
@@ -414,24 +421,19 @@ export default function FAQSubmissionsPage() {
             ) : undefined
           }
         />
-        {!isLoadingSubmissions && (
-          <p className="text-sm text-[rgb(var(--text-muted))] -mt-2" aria-live="polite">
-            {sortedSubmissions.length === 0
+        <p className="text-sm text-[rgb(var(--text-muted))] -mt-2" aria-live="polite">
+          {isLoadingSubmissions
+            ? "Loading submissions…"
+            : sortedSubmissions.length === 0
               ? "No submissions"
               : totalPages > 1
-              ? `Showing ${(currentPage - 1) * itemsPerPage + 1}-${Math.min(currentPage * itemsPerPage, sortedSubmissions.length)} of ${sortedSubmissions.length} submission${sortedSubmissions.length !== 1 ? "s" : ""}`
-              : `Showing ${sortedSubmissions.length} submission${sortedSubmissions.length !== 1 ? "s" : ""}`}
-          </p>
-        )}
+                ? `Showing ${(currentPage - 1) * itemsPerPage + 1}-${Math.min(currentPage * itemsPerPage, sortedSubmissions.length)} of ${sortedSubmissions.length} submission${sortedSubmissions.length !== 1 ? "s" : ""}`
+                : `Showing ${sortedSubmissions.length} submission${sortedSubmissions.length !== 1 ? "s" : ""}`}
+        </p>
 
         {/* Submissions List */}
         {isLoadingSubmissions ? (
-          <div className="space-y-4" role="status" aria-live="polite" aria-busy="true">
-            <span className="sr-only">Loading submissions</span>
-            {Array.from({ length: 3 }).map((_, i) => (
-              <CardSkeleton key={i} />
-            ))}
-          </div>
+          <DashboardInboxSkeleton />
         ) : sortedSubmissions.length === 0 ? (
           <DashboardEmptyState
             icon={<FaQuestionCircle className="mx-auto" size={48} />}
@@ -460,9 +462,9 @@ export default function FAQSubmissionsPage() {
           />
         ) : (
           <>
-          <div className="dashboard-inbox">
+          <div ref={listRef} className={`dashboard-inbox ${entrance}`}>
             {paginatedSubmissions.map((submission) => (
-              <div key={submission.id} className="dashboard-inbox-row">
+              <div key={submission.id} data-flip={submission.id} className="dashboard-inbox-row">
                 <div className="flex items-start gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2 mb-1">
@@ -482,7 +484,7 @@ export default function FAQSubmissionsPage() {
                       <FaUser size={10} aria-hidden />
                       {submission.submittedByName}
                       {submission.reviewedByName
-                        ? ` · Reviewed by ${submission.reviewedByName}`
+                        ? `, reviewed by ${submission.reviewedByName}`
                         : ""}
                     </p>
                   </div>
@@ -632,7 +634,7 @@ export default function FAQSubmissionsPage() {
                             href={url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="text-[rgb(var(--color-primary))] hover:underline"
+                            className="text-link hover:underline"
                           >
                             {url}
                           </a>
