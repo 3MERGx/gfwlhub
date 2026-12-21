@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import Image from "next/image";
 import { useEffect, useState } from "react";
 import { FaBars, FaTimes } from "react-icons/fa";
 import { useSession } from "next-auth/react";
@@ -34,11 +33,6 @@ const NAV_LINKS = [
     href: "/contact",
     label: "Communities",
     title: "Find game Discord and Reddit communities",
-  },
-  {
-    href: "/leaderboard",
-    label: "Leaderboard",
-    title: "Community contributor leaderboard",
   },
 ] as const;
 
@@ -264,15 +258,7 @@ export default function Header() {
             href="/"
             className="flex items-center shrink-0 absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 xl:static xl:translate-x-0 xl:translate-y-0 rounded-md hover:opacity-90 transition-opacity"
           >
-            <Image
-              src="/GFWL _logo.png"
-              alt="GFWL Hub"
-              width={40}
-              height={40}
-              className="h-10 w-auto"
-              priority
-            />
-            <span className="ml-2 text-xl font-bold">GFWL Hub</span>
+            <span className="text-xl font-bold">GFWL Hub</span>
           </Link>
 
           <nav className="hidden xl:flex items-center justify-center flex-1 gap-6">

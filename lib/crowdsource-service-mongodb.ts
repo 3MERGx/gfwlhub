@@ -746,12 +746,12 @@ export async function deleteUserAndAnonymizeContent(
     }
   );
 
-  // 2. Anonymize audit logs created by this user (as approver)
+  // 2. Remove the reviewer's name from audit logs. The ID stays, so an approval
+  // can still be traced to the account after it is deleted.
   await db.collection("auditLogs").updateMany(
     { changedBy: userId },
     {
       $set: {
-        changedBy: "deleted",
         changedByName: "Deleted Account",
       },
     }
@@ -1034,6 +1034,17 @@ export async function getUserEligibilityDetails(userId: string): Promise<{
   if (!isAccountActive(user.status)) {
     missingRequirements.push(
       "Your account can't be suspended, restricted or blocked"
+    );
+  }
+  // Set when an approval of theirs was flagged as pirated
+  const objectId = toObjectId(userId);
+  const db = (await clientPromise).db("GFWL");
+  if (
+    objectId &&
+    (await db.collection("users").findOne({ _id: objectId }))?.reviewerBanned
+  ) {
+    missingRequirements.push(
+      "Reviewer access was removed from this account. Only an admin can restore it."
     );
   }
   const rejectedCount = user.rejectedCount ?? 0;

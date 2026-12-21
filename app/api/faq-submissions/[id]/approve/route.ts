@@ -10,6 +10,7 @@ import { notifyFaqSubmissionReviewed } from "@/lib/discord-webhook";
 import { triggerPusherEvent, PUSHER_EVENTS } from "@/lib/pusher-server";
 import type { UserRole } from "@/types/crowdsource";
 import { sanitizeHtml } from "@/lib/sanitize-html";
+import { getRichTextError } from "@/lib/content-policy";
 
 // POST - Approve an FAQ submission (reviewer/admin only)
 export async function POST(
@@ -88,6 +89,15 @@ export async function POST(
       );
     }
 
+    // Clean again: older submissions were stored by a weaker sanitizer
+    const answer = sanitizeHtml(String(submission.answer || ""));
+    const contentError =
+      getRichTextError("The question", String(submission.question || "")) ||
+      getRichTextError("The answer", answer);
+    if (contentError) {
+      return NextResponse.json({ error: contentError }, { status: 400 });
+    }
+
     // Get the highest order in FAQs and add 1
     const maxOrderDoc = await faqsCollection
       .find({})
@@ -99,13 +109,13 @@ export async function POST(
     // Create the FAQ
     const newFAQ = {
       question: submission.question,
-      // Clean again: older submissions were stored by a weaker sanitizer
-      answer: sanitizeHtml(String(submission.answer || "")),
+      answer,
       order: maxOrder + 1,
       createdAt: new Date(),
       updatedAt: new Date(),
       createdBy: submission.submittedBy,
       createdByName: submission.submittedByName,
+      submissionId: sanitizedId,
     };
 
     await faqsCollection.insertOne(newFAQ);

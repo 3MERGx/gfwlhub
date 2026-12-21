@@ -34,6 +34,8 @@ import { useDebounce } from "@/hooks/useDebounce";
 import { usePusherChannel } from "@/hooks/usePusherChannel";
 import { PUSHER_EVENTS } from "@/lib/pusher-client";
 import type { AuditLog } from "@/types/crowdsource";
+import FlagPiratedPanel from "@/components/FlagPiratedPanel";
+import { canFlag } from "@/lib/audit-flag";
 import { useListMotion } from "@/hooks/useListMotion";
 import { useDialog } from "@/hooks/useDialog";
 import { useEntrance } from "@/hooks/useEntrance";
@@ -68,6 +70,13 @@ function formatAuditDate(date: Date): string {
 
 /** Renders the "Change" cell: old → new, or "… → Rejected" when outcome is rejected */
 function AuditChangeCell({ log }: { log: AuditLog }) {
+  if (log.flagged) {
+    return (
+      <span className="text-xs font-semibold text-red-600 dark:text-red-400">
+        Flagged as pirated
+      </span>
+    );
+  }
   if (log.outcome === "rejected") {
     return (
       <div className="flex items-center gap-1.5 text-xs">
@@ -858,6 +867,7 @@ export default function AuditPage() {
               onClose={() => setSelectedLog(null)}
               getRoleIcon={getRoleIcon}
               getFieldDisplayName={getFieldDisplayName}
+              onFlagged={refetch}
             />
           )}
         </div>
@@ -980,6 +990,7 @@ interface AuditDetailModalProps {
   onClose: () => void;
   getRoleIcon: (role: string) => React.ReactElement;
   getFieldDisplayName: (field: string) => string;
+  onFlagged: () => void;
 }
 
 function AuditDetailModal({
@@ -987,6 +998,7 @@ function AuditDetailModal({
   onClose,
   getRoleIcon,
   getFieldDisplayName,
+  onFlagged,
 }: AuditDetailModalProps) {
   const formatValueForDisplay = (value: string | number | boolean | string[] | null) => {
     if (value === null || value === undefined) return "—";
@@ -1095,6 +1107,42 @@ function AuditDetailModal({
               )}
             </div>
           </div>
+
+          {/* Each field of a game submission */}
+          {log.changes?.map((change) => (
+            <div key={change.field}>
+              <h3 className="text-sm text-[rgb(var(--text-muted))] mb-2">
+                {getFieldDisplayName(change.field)}
+              </h3>
+              <div className="bg-[rgb(var(--bg-card-alt))] rounded-lg p-3 max-h-[40vh] overflow-y-auto space-y-2">
+                {renderValue(change.oldValue, false)}
+                <p aria-label="changed to" className="text-[rgb(var(--text-muted))]">↓</p>
+                {renderValue(change.newValue, true)}
+              </div>
+            </div>
+          ))}
+
+          {log.flagged && (
+            <div>
+              <h3 className="text-sm text-[rgb(var(--text-muted))] mb-2">Flagged as pirated</h3>
+              <div className="rounded-lg p-3 border border-red-500 text-sm text-[rgb(var(--text-primary))]">
+                <p>{log.flagged.reason}</p>
+                <p className="text-[rgb(var(--text-muted))] mt-1">
+                  {log.flagged.byName}, {formatReviewDateTime(log.flagged.at)}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {canFlag(log) && (
+            <FlagPiratedPanel
+              logId={log.id}
+              reviewerName={log.changedByName}
+              isStaff={log.changedByRole === "admin"}
+              isFaq={log.field === "faqSubmission"}
+              onFlagged={onFlagged}
+            />
+          )}
 
           {/* Submitter */}
           {log.submittedByName && (

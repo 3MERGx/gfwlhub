@@ -31,7 +31,6 @@ export const CORRECTION_FIELD_GROUPS: ReadonlyArray<{
       "isUnplayable",
       "communityAlternativeName",
       "communityAlternativeUrl",
-      "communityAlternativeDownloadLink",
       "remasteredName",
       "remasteredPlatform",
     ],

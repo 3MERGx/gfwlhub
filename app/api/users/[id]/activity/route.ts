@@ -91,7 +91,8 @@ export async function GET(
         approvedOnly: !full && shared,
         pendingCount,
         corrections: corrections
-          .filter((c) => visible(c.status))
+          // Flagged as pirated: the values stay with admins
+          .filter((c) => visible(c.status) && (!c.flagged || isAdmin))
           .map((c) => ({
             id: c._id.toString(),
             gameSlug: c.gameSlug,

@@ -17,6 +17,7 @@ import { triggerPusherEvent, PUSHER_EVENTS } from "@/lib/pusher-server";
 import { validateCSRFToken } from "@/lib/csrf";
 import { prepareDownloadVirusTotalForCorrection } from "@/lib/apply-download-correction";
 import { sanitizeReviewFinalValue } from "@/lib/request-validation";
+import { getContentError } from "@/lib/content-policy";
 
 function extractDiscordMessageIds(
   doc: Record<string, unknown> | null | undefined
@@ -153,6 +154,17 @@ export async function POST(request: NextRequest) {
           );
         }
 
+        // Again at approval: the rules also cover older submissions and
+        // whatever a reviewer typed
+        const contentError = getContentError(
+          correction.field,
+          valueToApply,
+          existingGame[correction.field]
+        );
+        if (contentError) {
+          return NextResponse.json({ error: contentError }, { status: 400 });
+        }
+
         const isClearing =
           valueToApply === null ||
           valueToApply === "" ||
@@ -239,7 +251,7 @@ export async function POST(request: NextRequest) {
           gameSlug: correction.gameSlug,
           gameTitle: correction.gameTitle,
           field: correction.field,
-          oldValue: correction.oldValue,
+          oldValue: existingGame[correction.field] ?? null,
           newValue: valueToApply,
           changedBy: user.id,
           changedByName: user.name,

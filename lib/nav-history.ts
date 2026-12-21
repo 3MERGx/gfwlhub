@@ -20,7 +20,6 @@ const PAGE_NAMES: [RegExp, string][] = [
   [/^\/$/, "Home"],
   [/^\/supported-games/, "Games"],
   [/^\/games\//, "Game page"],
-  [/^\/leaderboard/, "Leaderboard"],
   [/^\/profile\//, "Profile"],
   [/^\/settings/, "Settings"],
   [/^\/dashboard\/users/, "Manage users"],

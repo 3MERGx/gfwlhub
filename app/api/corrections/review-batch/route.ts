@@ -17,6 +17,7 @@ import { validateCSRFToken } from "@/lib/csrf";
 import { prepareDownloadVirusTotalForCorrection } from "@/lib/apply-download-correction";
 import { triggerPusherEvent, PUSHER_EVENTS } from "@/lib/pusher-server";
 import { sanitizeReviewFinalValue } from "@/lib/request-validation";
+import { getContentError } from "@/lib/content-policy";
 
 // POST - Batch review multiple corrections
 export async function POST(request: NextRequest) {
@@ -114,6 +115,31 @@ export async function POST(request: NextRequest) {
         if (allShareSameIds) {
           sharedMessageIds = firstMessageIds.filter((id): id is string => typeof id === "string" && id.length > 0);
         }
+      }
+    }
+
+    // Refuse the whole batch before applying any of it
+    for (const review of reviews as ReviewRequest[]) {
+      if (review.status !== "approved" && review.status !== "modified") continue;
+      const id = sanitizeString(String(review.correctionId || ""), 50);
+      const pending = allCorrections.find(
+        (c) => c._id.toString() === id && c.status === "pending"
+      );
+      if (!pending) continue;
+
+      const edited = sanitizeReviewFinalValue(review.finalValue);
+      if (!edited.ok) continue; // Reported below
+      const game = await db.collection("Games").findOne({ slug: pending.gameSlug });
+      const contentError = getContentError(
+        pending.field,
+        review.status === "modified" ? edited.value : pending.newValue,
+        game?.[pending.field]
+      );
+      if (contentError) {
+        return NextResponse.json(
+          { error: `${pending.gameTitle}: ${contentError}`, correctionId: id },
+          { status: 400 }
+        );
       }
     }
 
@@ -281,7 +307,7 @@ export async function POST(request: NextRequest) {
             gameSlug: correction.gameSlug,
             gameTitle: correction.gameTitle,
             field: correction.field,
-            oldValue: correction.oldValue,
+            oldValue: existingGame[correction.field] ?? null,
             newValue: valueToApply,
             changedBy: user.id,
             changedByName: user.name,

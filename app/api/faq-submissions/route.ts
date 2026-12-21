@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getGFWLDatabase } from "@/lib/mongodb";
 import { safeLog, sanitizeString, markdownToSafeHtml, rateLimiters, getClientIdentifier } from "@/lib/security";
 import { sanitizeHtml } from "@/lib/sanitize-html";
+import { getRichTextError } from "@/lib/content-policy";
 import { validateCSRFToken } from "@/lib/csrf";
 import { canSubmitCorrections } from "@/lib/crowdsource-service-mongodb";
 import { requireReviewer, requireSession } from "@/lib/api-auth";
@@ -162,6 +163,13 @@ export async function POST(request: NextRequest) {
     // Nothing left once unsafe markup is stripped
     if (!sanitizedAnswer.trim()) {
       return NextResponse.json({ error: "Answer is required" }, { status: 400 });
+    }
+
+    const contentError =
+      getRichTextError("The question", sanitizedQuestion) ||
+      getRichTextError("The answer", sanitizedAnswer);
+    if (contentError) {
+      return NextResponse.json({ error: contentError }, { status: 400 });
     }
 
     const db = await getGFWLDatabase();

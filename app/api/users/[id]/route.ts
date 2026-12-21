@@ -252,10 +252,15 @@ export async function PATCH(
       }
     }
 
-    // Update user
+    // Update user. An admin giving review access back also lifts its ban.
+    const restoresReviewing =
+      sanitizedRole === "reviewer" || sanitizedRole === "admin";
     await usersCollection.updateOne(
       { _id: objectId },
-      { $set: updateData }
+      {
+        $set: updateData,
+        ...(restoresReviewing ? { $unset: { reviewerBanned: "" } } : {}),
+      }
     );
 
     // A permanent ban also lists the sign-in; any other status takes it off

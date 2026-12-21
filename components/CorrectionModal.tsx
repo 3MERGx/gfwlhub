@@ -16,6 +16,16 @@ import { Game } from "@/data/games";
 import { CorrectionField } from "@/types/crowdsource";
 import UrlSafetyIndicator from "@/components/UrlSafetyIndicator";
 import { getUrlValidationError } from "@/lib/url-validation";
+import { getLinkError, isLinkField } from "@/lib/link-detection";
+import {
+  TRANSLATED_FIELDS,
+  newEntries,
+  toEnglish,
+  toNotes,
+  type TranslationNote,
+} from "@/lib/translation-shared";
+import { useTranslation } from "@/hooks/useTranslation";
+import TranslationReview from "@/components/TranslationReview";
 import { formatReleaseDate, toDateInputValue } from "@/lib/release-date";
 import { useCSRF } from "@/hooks/useCSRF";
 import {
@@ -53,6 +63,7 @@ export default function CorrectionModal({
   const router = useRouter();
   const pathname = usePathname();
   const { csrfToken } = useCSRF();
+  const translation = useTranslation(csrfToken);
   const dialogRef = useRef<HTMLDivElement>(null);
 
   const [step, setStep] = useState<ModalStep>(
@@ -593,12 +604,14 @@ export default function CorrectionModal({
     setRelatedRemasteredName("");
     setRelatedRemasteredPlatform("");
     setSubmittedRelatedFields([]);
+    translation.reset();
   };
 
   const postCorrection = async (
     correctionField: CorrectionField,
     processedNewValue: string | string[] | boolean | null,
-    correctionReason: string
+    correctionReason: string,
+    translations: TranslationNote[]
   ) => {
     const response = await fetch("/api/corrections", {
       method: "POST",
@@ -614,6 +627,7 @@ export default function CorrectionModal({
         oldValue: getFieldValue(correctionField),
         newValue: processedNewValue,
         reason: correctionReason,
+        translations,
         userEmail,
         userName,
       }),
@@ -769,11 +783,55 @@ export default function CorrectionModal({
         processedNewValue = newValue.trim() || null;
       }
 
+      // Checked before anything is sent, so related fields aren't left half submitted.
+      const linkError = [
+        { field: field as CorrectionField, value: processedNewValue },
+        ...relatedFieldsToSubmit,
+      ].reduce<string | null>(
+        (found, entry) =>
+          found ||
+          (isLinkField(entry.field)
+            ? null
+            : getLinkError(
+                getFieldDisplayName(entry.field),
+                entry.value,
+                getFieldValue(entry.field)
+              )),
+        getLinkError("The reason", reason)
+      );
+      if (linkError) {
+        setError(linkError);
+        setIsSubmitting(false);
+        return;
+      }
+
       if (!csrfToken) {
         setError("Security token not ready. Please wait...");
         setIsSubmitting(false);
         return;
       }
+
+      // Text that isn't in English is translated, and checked by the user first.
+      const current = getFieldValue(field as CorrectionField);
+      const drafts = await translation.prepare([
+        ...(TRANSLATED_FIELDS.has(field)
+          ? newEntries(
+              field,
+              processedNewValue,
+              typeof current === "string" && Array.isArray(processedNewValue)
+                ? current.split("\n")
+                : current
+            )
+          : []),
+        { field: "reason", text: reason.trim() },
+      ]);
+      if (!drafts) {
+        setIsSubmitting(false);
+        return;
+      }
+      const englishReason = toEnglish("reason", reason.trim(), drafts);
+      const notes = toNotes(drafts);
+      const reasonNotes = notes.filter((note) => note.field === "reason");
 
       const relatedLabels: string[] = [];
       const relatedReasonSuffix =
@@ -786,15 +844,17 @@ export default function CorrectionModal({
         await postCorrection(
           related.field,
           related.value,
-          `${reason.trim()}${relatedReasonSuffix}`
+          `${englishReason}${relatedReasonSuffix}`,
+          reasonNotes
         );
         relatedLabels.push(getFieldDisplayName(related.field));
       }
 
       await postCorrection(
         field as CorrectionField,
-        processedNewValue,
-        reason.trim()
+        toEnglish(field, processedNewValue, drafts),
+        englishReason,
+        notes
       );
 
       setSubmittedRelatedFields(relatedLabels);
@@ -1671,6 +1731,14 @@ export default function CorrectionModal({
               />
             </div>
 
+            {translation.drafts && (
+              <TranslationReview
+                drafts={translation.drafts}
+                onLanguage={translation.changeLanguage}
+                onEnglish={(index, english) => translation.update(index, { english })}
+              />
+            )}
+
             <div className="sticky bottom-0 bg-[rgb(var(--bg-card))] border-t border-[rgb(var(--border-color))] pt-6 -mx-6 px-6 -mb-6 pb-6">
               <div className="grid grid-cols-2 gap-3">
                 <button
@@ -1689,7 +1757,11 @@ export default function CorrectionModal({
                   aria-busy={isSubmitting}
                 >
                   <FaCheck />
-                  {isSubmitting ? "Submitting..." : "Submit correction"}
+                  {isSubmitting
+                    ? "Submitting..."
+                    : translation.drafts
+                      ? "Confirm and submit"
+                      : "Submit correction"}
                 </button>
               </div>
             </div>

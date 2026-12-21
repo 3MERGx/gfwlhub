@@ -37,6 +37,8 @@ import { useDebounce } from "@/hooks/useDebounce";
 import { usePusherChannel } from "@/hooks/usePusherChannel";
 import { PUSHER_EVENTS } from "@/lib/pusher-client";
 import CorrectionValueDiff from "@/components/CorrectionValueDiff";
+import TranslationNotes from "@/components/TranslationNotes";
+import type { TranslationNote } from "@/lib/translation-shared";
 import VirusTotalScanPanel, {
   scanResultFromSaved,
   type VirusTotalScanResult,
@@ -225,6 +227,7 @@ interface Correction {
   oldValue: string | number | boolean | string[] | null;
   newValue: string | number | boolean | string[] | null;
   reason: string;
+  translations?: TranslationNote[];
   status: "pending" | "approved" | "rejected" | "modified" | "superseded";
   reviewedBy?: string;
   reviewedByName?: string;
@@ -1586,6 +1589,8 @@ function CorrectionReviewModal({
             </DownloadLinkReview>
           ) : null}
 
+          <TranslationNotes notes={correction.translations} />
+
           {correction.reason ? (
             <div className="review-field">
               <h3 className="text-sm font-medium text-[rgb(var(--text-primary))] mb-2">
@@ -2129,6 +2134,8 @@ function BatchReviewModal({
                         </DownloadLinkReview>
                       </div>
                     )}
+
+                  <TranslationNotes notes={correction.translations} />
 
                   {correction.reason && (
                     <div className="mb-4">

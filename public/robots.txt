@@ -18,7 +18,6 @@ Disallow: /api/
 Disallow: /auth/
 Disallow: /settings
 Disallow: /profile/
-Disallow: /leaderboard
 
 # Disallow Next.js internal files
 Disallow: /_next/

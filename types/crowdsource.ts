@@ -1,3 +1,5 @@
+import type { TranslationNote } from "@/lib/translation-shared";
+
 // User roles and permissions
 /** "openlive" is the OpenLIVE developer: an ordinary user who can also edit OpenLIVE status. */
 export type UserRole = "user" | "openlive" | "reviewer" | "admin";
@@ -103,6 +105,7 @@ export interface Correction {
   oldValue: any;
   newValue: any;
   reason: string; // Why they're making this change
+  translations?: TranslationNote[];
   status: CorrectionStatus;
   reviewedBy?: string; // User ID
   reviewedByName?: string;
@@ -130,6 +133,21 @@ export type AuditLogField =
   | "faq"
   | "faqOrder";
 
+/** One field's value before and after a change */
+export interface AuditChange {
+  field: string;
+  oldValue: string | number | boolean | string[] | null;
+  newValue: string | number | boolean | string[] | null;
+}
+
+/** An admin's finding that an approved change pointed to pirated content */
+export interface AuditFlag {
+  at: Date;
+  by: string;
+  byName: string;
+  reason: string;
+}
+
 export interface AuditLog {
   id: string;
   gameId: string;
@@ -149,6 +167,9 @@ export interface AuditLog {
   // Submitter information (original person who suggested the change)
   submittedBy?: string; // User ID
   submittedByName?: string;
+  /** Per field, for approvals that changed several at once */
+  changes?: AuditChange[];
+  flagged?: AuditFlag;
 }
 
 // Alias for compatibility
@@ -215,22 +236,6 @@ export interface BannedProvider {
   notes?: string;
 }
 
-// Leaderboard entry for community contributions
-export interface LeaderboardEntry {
-  userId: string;
-  userName: string;
-  userAvatar?: string;
-  userRole: UserRole;
-  userStatus: UserStatus;
-  totalSubmissions: number;
-  approvedSubmissions: number;
-  rejectedSubmissions: number;
-  reviewedSubmissions: number; // approved + rejected (excludes pending)
-  approvalRate: number; // Percentage
-  rank: number;
-  lastSubmission?: Date;
-}
-
 // Game submission (for adding complete game information)
 export type GameSubmissionStatus =
   | "pending"
@@ -245,6 +250,7 @@ export interface GameSubmission {
   submittedBy: string; // User ID
   submittedByName: string;
   submittedAt: Date;
+  translations?: TranslationNote[];
   status: GameSubmissionStatus;
   reviewedBy?: string; // User ID
   reviewedByName?: string;

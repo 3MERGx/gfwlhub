@@ -17,6 +17,9 @@ import { safeLog, sanitizeString, rateLimiters, getClientIdentifier } from "@/li
 import { revalidatePath } from "next/cache";
 import { validateCSRFToken } from "@/lib/csrf";
 import { valuesAreEffectivelySame } from "@/lib/normalize-value";
+import { getLinkError } from "@/lib/link-detection";
+import { getContentError } from "@/lib/content-policy";
+import { sanitizeTranslationNotes } from "@/lib/translation-notes";
 import { triggerPusherEvent, PUSHER_EVENTS } from "@/lib/pusher-server";
 import { resolveVirusTotalGuiUrlForDownloadLink } from "@/lib/virustotal-resolve-download-scan";
 
@@ -195,6 +198,7 @@ export async function POST(request: NextRequest) {
         projection: {
           [sanitizedField]: 1,
           communityAlternativeName: 1,
+          title: 1,
         },
       }
     );
@@ -209,6 +213,24 @@ export async function POST(request: NextRequest) {
           { status: 400 }
         );
       }
+    }
+
+    const translations = sanitizeTranslationNotes(body.translations);
+    const linkError =
+      getLinkError(
+        "The original text",
+        translations.map((note) => note.original),
+        [sanitizedReason, sanitizedNewValue, currentGame?.[sanitizedField]].flat()
+      ) ||
+      getLinkError("Game title", sanitizedGameTitle, currentGame?.title) ||
+      getLinkError("The reason", sanitizedReason) ||
+      getContentError(
+        sanitizedField,
+        sanitizedNewValue,
+        currentGame?.[sanitizedField]
+      );
+    if (linkError) {
+      return NextResponse.json({ error: linkError }, { status: 400 });
     }
 
     if (
@@ -293,6 +315,7 @@ export async function POST(request: NextRequest) {
     }
 
     const correctionExtras = {
+      ...(translations.length > 0 ? { translations } : {}),
       ...(autoVirusTotalUrl !== undefined ? { autoVirusTotalUrl } : {}),
       ...(virusTotalScan !== undefined ? { virusTotalScan } : {}),
     };

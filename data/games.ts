@@ -115,10 +115,6 @@ export const games: Game[] = [
     platforms: ["Windows", "Xbox 360"],
     imageUrl:
       "https://thumbnails.pcgamingwiki.com/3/3e/007-_Quantum_of_Solace_-_Cover.png/300px-007-_Quantum_of_Solace_-_Cover.png",
-    downloadLink: "https://archive.org/download/007-qo-s-gfwl/007QoS_GFWL.rar",
-    fileName: "007 Quantum of Solace GFWL",
-    virusTotalUrl:
-      "https://www.virustotal.com/gui/url/5767cfa2373b0b330b8c436d7ea829fb9a9306e2c419357afcd4d590b1af17a2/detection",
     featureEnabled: true,
     knownIssues: [
       "Some users may experience sign-in issues on the first attempt",
@@ -395,12 +391,7 @@ export const games: Game[] = [
       "https://thumbnails.pcgamingwiki.com/e/e9/CrashTime4Cover.png/300px-CrashTime4Cover.png",
     redditLink: "https://www.reddit.com/r/CrashTime/",
     wikiLink: "https://www.pcgamingwiki.com/wiki/Crash_Time_4:_The_Syndicate",
-    downloadLink:
-      "https://archive.org/download/crashtime4thesyndicateinstalleWindows10Compatible/Crash%20Time%204%20-%20The%20Syndicate%20Installer.exe",
-    fileName: "Crash Time 4: The Syndicate Installer",
     featureEnabled: true,
-    virusTotalUrl:
-      "https://www.virustotal.com/gui/url/723cb0859c6b902bec6b2f93a6f380f405ec80c6df2a4c7020b7f4e7993b412f/detection",
     discordLink: "https://discord.gg/5JFEf9jU7A",
   },
   {
@@ -496,11 +487,7 @@ export const games: Game[] = [
     imageUrl:
       "https://thumbnails.pcgamingwiki.com/1/13/DiRT_3_cover.jpg/300px-DiRT_3_cover.jpg",
     wikiLink: "https://www.pcgamingwiki.com/wiki/DiRT_3",
-    downloadLink: "https://archive.org/download/di-rt-3-gfwl/DiRT3_GFWL.rar",
-    fileName: "DiRT 3 GFWL",
     featureEnabled: true,
-    virusTotalUrl:
-      "https://www.virustotal.com/gui/url/b3255173babfb41344895b19ab21958c1a06ac5694542a58bcbc67de34c189ef?nocache=1",
   },
   {
     id: "f1-2010",
@@ -518,11 +505,7 @@ export const games: Game[] = [
     imageUrl:
       "https://thumbnails.pcgamingwiki.com/2/2e/F1_2010_cover.jpg/300px-F1_2010_cover.jpg",
     wikiLink: "https://www.pcgamingwiki.com/wiki/F1_2010",
-    downloadLink: "https://archive.org/download/f-1-2010-gfwl/F1_2010_GFWL.rar",
-    fileName: "F1 2010 GFWL",
     featureEnabled: true,
-    virusTotalUrl:
-      "https://www.virustotal.com/gui/url/0465292e57a5167b1b5b031c0730aaa31b130d9d3d66abc0619b86feee9096fe/detection",
   },
   {
     id: "f1-2011",
@@ -539,12 +522,8 @@ export const games: Game[] = [
     platforms: ["Windows"],
     imageUrl:
       "https://thumbnails.pcgamingwiki.com/d/d7/F1_2011_cover.jpg/300px-F1_2011_cover.jpg",
-    downloadLink: "https://archive.org/download/f-1-2011-gfwl/F1_2011_GFWL.rar",
     wikiLink: "https://www.pcgamingwiki.com/wiki/F1_2011",
-    fileName: "F1 2011 GFWL",
     featureEnabled: true,
-    virusTotalUrl:
-      "https://www.virustotal.com/gui/url/6d3fb5667f82f8cead8403ca84be0d83ebc15a20bd53a45db17bb348d1aca551/detection",
   },
   {
     id: "fable-3",
@@ -626,11 +605,6 @@ export const games: Game[] = [
       "https://thumbnails.pcgamingwiki.com/e/ee/FUEL_cover.jpg/300px-FUEL_cover.jpg",
     wikiLink: "https://www.pcgamingwiki.com/wiki/Fuel_(video_game)",
     featureEnabled: true,
-    downloadLink:
-      "https://archive.org/download/fuel-2009-video-game/Fuel%20%282009%20Video%20Game%29.iso",
-    fileName: "Fuel (2009 Video Game)",
-    virusTotalUrl:
-      "https://www.virustotal.com/gui/url/87fad18181998e22462e7949d30843ac8ac814d1f6d798c35e875e13a6bc776e/detection",
   },
   {
     id: "game-room",
@@ -667,11 +641,6 @@ export const games: Game[] = [
     featureEnabled: true,
     purchaseLink:
       "https://store.steampowered.com/app/2523720/Gears_of_War_Reloaded/",
-    downloadLink:
-      "https://archive.org/download/gears-of-war-classic-collection/Gears%20of%20War%20-%20Classic%20Collection.zip",
-    fileName: "Gears of War Classic Collection",
-    virusTotalUrl:
-      "https://www.virustotal.com/gui/url/c9b81445579d122d0a737666f1f4a79078ee756bf27ab912d0cffa2915d8d078/detection",
     redditLink: "https://www.reddit.com/r/GearsOfWar/",
   },
   {
@@ -694,11 +663,6 @@ export const games: Game[] = [
     knownIssues: [
       "You will need to be logged in to LIVE to even get past the title screen. A valid product key is mandatory to play!",
     ],
-    downloadLink:
-      "https://archive.org/download/gotham-city-impostors-gfwl/Gotham_City_Impostors_GFWL.rar",
-    fileName: "Gotham City Impostors GFWL",
-    virusTotalUrl:
-      "https://www.virustotal.com/gui/url/7a432402677b642451de6ae79cd57400c747d20920c40735414fbe20a34aea33/detection",
   },
   {
     id: "grand-theft-auto-4",
@@ -781,11 +745,6 @@ export const games: Game[] = [
     imageUrl:
       "https://thumbnails.pcgamingwiki.com/9/99/Hour_of_Victory_-_cover.jpg/300px-Hour_of_Victory_-_cover.jpg",
     wikiLink: "https://www.pcgamingwiki.com/wiki/Hour_of_Victory",
-    downloadLink:
-      "https://archive.org/download/hour-of-victory-gfwl/HourOfVictory_GFWL.rar",
-    fileName: "Hour of Victory GFWL",
-    virusTotalUrl:
-      "https://www.virustotal.com/gui/url/64e704bff607c0e2fcb15474fd59e73ca1a3b6e65353a2b7b09d3effbfa2d992/detection",
     knownIssues: ["Must install GFWL before installing the game."],
   },
   {
@@ -842,11 +801,6 @@ export const games: Game[] = [
       "https://thumbnails.pcgamingwiki.com/c/c1/Juiced_2-_Hot_Import_Nights_-_Cover.jpg/300px-Juiced_2-_Hot_Import_Nights_-_Cover.jpg",
     wikiLink: "https://www.pcgamingwiki.com/wiki/Juiced_2:_Hot_Import_Nights",
     featureEnabled: true,
-    downloadLink:
-      "https://archive.org/download/juiced-2-hi-n-gfwl/Juiced_2_HiN_GFWL.rar",
-    fileName: "Juiced 2: Hot Import Nights GFWL",
-    virusTotalUrl:
-      "https://www.virustotal.com/gui/url/d4917e4317d98b7ab551d21532ab0ecf841aea46ff20d67fec6e7b635dc0ec13/detection",
     knownIssues: [
       "LIVE Career mode has never worked and it's impossible to make it work, custom LIVE races work though",
     ],
@@ -886,10 +840,6 @@ export const games: Game[] = [
     imageUrl:
       "https://thumbnails.pcgamingwiki.com/2/29/Legend_of_the_Galactic_Heroes_cover.jpg/300px-Legend_of_the_Galactic_Heroes_cover.jpg",
     wikiLink: "https://www.pcgamingwiki.com/wiki/Legend_of_the_Galactic_Heroes",
-    downloadLink: "https://archive.org/download/LOGHPC/LOGHPC.zip",
-    fileName: "Legend of the Galactic Heroes GFWL",
-    virusTotalUrl:
-      "https://www.virustotal.com/gui/url/2f0d524ca73923dda307b7c1931a4479156239fdb1574ea70f004de21f172042/detection",
     redditLink: "https://www.reddit.com/r/logh/",
   },
   {
@@ -909,11 +859,6 @@ export const games: Game[] = [
     featureEnabled: true,
     purchaseLink: "https://store.steampowered.com/app/45750/Lost_Planet_2/",
     wikiLink: "https://www.pcgamingwiki.com/wiki/Lost_Planet_2",
-    downloadLink:
-      "https://archive.org/download/lost-planet-2-gfwl/LostPlanet2_GFWL.rar",
-    fileName: "Lost Planet 2 GFWL",
-    virusTotalUrl:
-      "https://www.virustotal.com/gui/url/c535f852268c0a41c60a13bc2499110606fe9207ea2006e1e65e43ed955cdd8e/detection",
     redditLink: "https://www.reddit.com/r/LostPlanet/",
   },
   {
@@ -934,11 +879,6 @@ export const games: Game[] = [
       "https://thumbnails.pcgamingwiki.com/0/00/Lost_Planet_Extreme_Condition_-_cover.png/300px-Lost_Planet_Extreme_Condition_-_cover.png",
     wikiLink:
       "https://www.pcgamingwiki.com/wiki/Lost_Planet:_Extreme_Condition",
-    downloadLink:
-      "https://archive.org/download/lost-planet-extreme-condition-colonies-gfwl/LostPlanet_ExtremeConditionColonies_GFWL.rar",
-    fileName: "Lost Planet Extreme Condition GFWL",
-    virusTotalUrl:
-      "https://www.virustotal.com/gui/url/911ce546249cca47c35ee506c506942f5b2c6593409c35a1f6659fe813708e54/detection",
     redditLink: "https://www.reddit.com/r/LostPlanet/",
   },
   {
@@ -973,11 +913,6 @@ export const games: Game[] = [
     platforms: ["Windows"],
     imageUrl: "/games/Microsoft_Flight_cover_art.png",
     featureEnabled: true,
-    downloadLink:
-      "https://archive.org/download/gfwlivesetup_4d5308d2e0000001_dir_202504/gfwlivesetup_4d5308d2e0000001_DIR.exe",
-    fileName: "Microsoft Flight (2012) Installer",
-    virusTotalUrl:
-      "https://www.virustotal.com/gui/file/c8582a16f4647365e0be04826442a77de257b9bb26bac610fc1fb74319a2548b",
     instructions: [
       "Install the GFWL Client before installing the game.",
       "When the installer 'fails' at the end, do not close it!",
@@ -1038,11 +973,6 @@ export const games: Game[] = [
       "https://www.pcgamingwiki.com/wiki/Operation_Flashpoint:_Red_River",
     featureEnabled: true,
     discordLink: "https://discord.gg/Z88NnTgpWU",
-    downloadLink:
-      "https://archive.org/download/operation-flashpoint-red-river/Operation%20Flashpoint%20Red%20River.7z",
-    fileName: "Operation Flashpoint: Red River",
-    virusTotalUrl:
-      "https://www.virustotal.com/gui/url/c1fea79a8c0e1d56bdf6372964f88d713e542e40c180939ba5a5a02300be550b/detection",
     knownIssues: [
       "The game has some kind of a parity check - if the files of players don't match, someone's gonna get kicked.",
       "If playing the campaign or the base game FTE maps, anyone can play; if playing DLC FTE maps, only people with the DLC can play",
@@ -1247,11 +1177,6 @@ export const games: Game[] = [
     imageUrl:
       "https://upload.wikimedia.org/wikipedia/en/thumb/7/7c/Test_Drive_Ferrari_Racing_Legends_cover.png/250px-Test_Drive_Ferrari_Racing_Legends_cover.png",
     featureEnabled: true,
-    // downloadLink:
-    //   "https://archive.org/download/test-drive-ferrari-racing-legends/Test%20Drive%20Ferrari%20Racing%20Legends.rar",
-    fileName: "Test Drive: Ferrari Racing Legends (2012) Installer",
-    virusTotalUrl:
-      "https://www.virustotal.com/gui/url/252fd5af5911ecea89cb0a39bf014e347376f7d63c50ddf112620536b52e7a00/details",
     purchaseLink:
       "https://store.steampowered.com/app/211970/Test_Drive_Ferrari_Racing_Legends/",
   },
