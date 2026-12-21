@@ -9,6 +9,16 @@ import UrlSafetyIndicator from "@/components/UrlSafetyIndicator";
 import CoverImagePreview from "@/components/CoverImagePreview";
 import ListField from "@/components/ListField";
 import { getUrlValidationError } from "@/lib/url-validation";
+import { getLinkError, isLinkField } from "@/lib/link-detection";
+import {
+  TRANSLATED_FIELDS,
+  newEntries,
+  toEnglish,
+  toNotes,
+} from "@/lib/translation-shared";
+import { useTranslation } from "@/hooks/useTranslation";
+import TranslationReview from "@/components/TranslationReview";
+import { getFieldDisplayName } from "@/lib/field-display";
 import { formatReleaseDate, toDateInputValue } from "@/lib/release-date";
 import { safeLog } from "@/lib/security";
 import { useToast } from "@/components/ui/toast-context";
@@ -49,6 +59,7 @@ export default function AddGameDetailsModal({
   const router = useRouter();
   const { showToast } = useToast();
   const { csrfToken } = useCSRF();
+  const translation = useTranslation(csrfToken);
   const [formData, setFormData] = useState({
     title: game.title || "",
     description: game.description || "",
@@ -494,6 +505,21 @@ export default function AddGameDetailsModal({
       return;
     }
 
+    // Staff edits above may add links to text; suggestions may not.
+    for (const [key, value] of Object.entries(data)) {
+      if (isLinkField(key)) continue;
+      const linkError = getLinkError(
+        key === "submitterNotes" ? "Your notes" : getFieldDisplayName(key),
+        value,
+        initialData[key as keyof typeof initialData]
+      );
+      if (linkError) {
+        setError(linkError);
+        revealField(key);
+        return;
+      }
+    }
+
     setIsSubmitting(true);
 
     try {
@@ -508,6 +534,27 @@ export default function AddGameDetailsModal({
         return;
       }
 
+      // Text that isn't in English is translated, and checked by the user first.
+      const drafts = await translation.prepare([
+        ...[...TRANSLATED_FIELDS].flatMap((key) =>
+          newEntries(
+            key,
+            data[key as keyof typeof data],
+            initialData[key as keyof typeof initialData]
+          )
+        ),
+        ...newEntries("submitterNotes", data.submitterNotes),
+      ]);
+      if (!drafts) return;
+      const english = {
+        description: toEnglish("description", data.description, drafts),
+        instructions: toEnglish("instructions", data.instructions, drafts),
+        knownIssues: toEnglish("knownIssues", data.knownIssues, drafts),
+        communityTips: toEnglish("communityTips", data.communityTips, drafts),
+        activationNotes: toEnglish("activationNotes", data.activationNotes, drafts),
+        submitterNotes: toEnglish("submitterNotes", data.submitterNotes, drafts),
+      };
+
       const response = await fetch("/api/game-submissions", {
         method: "POST",
         headers: { 
@@ -521,7 +568,7 @@ export default function AddGameDetailsModal({
           submittedByName: userName,
           proposedData: {
             title: data.title || undefined,
-            description: data.description || undefined,
+            description: english.description || undefined,
             releaseDate: formattedReleaseDate,
             developer: data.developer || undefined,
             publisher: data.publisher || undefined,
@@ -535,23 +582,21 @@ export default function AddGameDetailsModal({
             redditLink: data.redditLink || undefined,
             wikiLink: data.wikiLink || undefined,
             steamDBLink: data.steamDBLink || undefined,
-            downloadLink: data.downloadLink || undefined,
             purchaseLink: data.purchaseLink || undefined,
             gogDreamlistLink: data.gogDreamlistLink || undefined,
-            virusTotalUrl: data.virusTotalUrl || undefined,
             instructions:
-              data.instructions.length > 0
-                ? data.instructions
+              english.instructions.length > 0
+                ? english.instructions
                 : undefined,
             knownIssues:
-              data.knownIssues.length > 0
-                ? data.knownIssues
+              english.knownIssues.length > 0
+                ? english.knownIssues
                 : undefined,
             communityTips:
-              data.communityTips.length > 0
-                ? data.communityTips
+              english.communityTips.length > 0
+                ? english.communityTips
                 : undefined,
-            activationNotes: data.activationNotes || undefined,
+            activationNotes: english.activationNotes || undefined,
             additionalDRM: data.additionalDRM || undefined,
             playabilityStatus: data.playabilityStatus || undefined,
             isUnplayable: data.isUnplayable || undefined,
@@ -559,12 +604,11 @@ export default function AddGameDetailsModal({
               data.communityAlternativeName || undefined,
             communityAlternativeUrl:
               data.communityAlternativeUrl || undefined,
-            communityAlternativeDownloadLink:
-              data.communityAlternativeDownloadLink || undefined,
             remasteredName: data.remasteredName || undefined,
             remasteredPlatform: data.remasteredPlatform || undefined,
           },
-          submitterNotes: data.submitterNotes || undefined,
+          submitterNotes: english.submitterNotes || undefined,
+          translations: toNotes(drafts),
         }),
       });
 
@@ -1224,60 +1268,62 @@ export default function AddGameDetailsModal({
                 )}
               </div>
 
-              <div>
-                <label htmlFor="game-downloadLink" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
-                  Download Link
-                </label>
-                <input
-                  id="game-downloadLink"
-                  type="url"
-                  value={formData.downloadLink}
-                  onChange={(e) =>
-                    handleUrlChange("downloadLink", e.target.value)
-                  }
-                  onBlur={(e) =>
-                    handleUrlBlur(
-                      "downloadLink",
-                      e.target.value,
-                      "Download Link"
-                    )
-                  }
-                  className={`w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link ${
-                    urlErrors.downloadLink ? "border border-red-500" : ""
-                  }`}
-                  placeholder="https://..."
-                  disabled={
-                    !formData.downloadLink &&
-                    !!(formData.remasteredName || formData.purchaseLink)
-                  }
-                />
-                {(formData.remasteredName || formData.purchaseLink) && (
-                  <p className="text-xs text-yellow-600 dark:text-yellow-400 mt-1">
-                    ⚠️ Download links are disabled when remasters or purchase
-                    links exist to protect against DMCA issues.
-                  </p>
-                )}
-                {formData.downloadLink && !formData.virusTotalUrl && (
-                  <p className="text-xs text-yellow-600 dark:text-yellow-400 mt-1">
-                    ⚠️ Security: Consider adding a VirusTotal scan URL for this
-                    download link.
-                  </p>
-                )}
-                {urlErrors.downloadLink && (
-                  <p className="text-xs text-red-400 mt-1">
-                    {urlErrors.downloadLink}
-                  </p>
-                )}
-                {error.startsWith("Download links") && (
-                  <p className="text-xs text-red-400 mt-1">{error}</p>
-                )}
-                {formData.downloadLink && (
-                  <UrlSafetyIndicator
-                    url={formData.downloadLink}
-                    className="mt-1"
+              {mode !== "suggest" && (
+                <div>
+                  <label htmlFor="game-downloadLink" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+                    Download Link
+                  </label>
+                  <input
+                    id="game-downloadLink"
+                    type="url"
+                    value={formData.downloadLink}
+                    onChange={(e) =>
+                      handleUrlChange("downloadLink", e.target.value)
+                    }
+                    onBlur={(e) =>
+                      handleUrlBlur(
+                        "downloadLink",
+                        e.target.value,
+                        "Download Link"
+                      )
+                    }
+                    className={`w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link ${
+                      urlErrors.downloadLink ? "border border-red-500" : ""
+                    }`}
+                    placeholder="https://..."
+                    disabled={
+                      !formData.downloadLink &&
+                      !!(formData.remasteredName || formData.purchaseLink)
+                    }
                   />
-                )}
-              </div>
+                  {(formData.remasteredName || formData.purchaseLink) && (
+                    <p className="text-xs text-yellow-600 dark:text-yellow-400 mt-1">
+                      ⚠️ Download links are disabled when remasters or purchase
+                      links exist to protect against DMCA issues.
+                    </p>
+                  )}
+                  {formData.downloadLink && !formData.virusTotalUrl && (
+                    <p className="text-xs text-yellow-600 dark:text-yellow-400 mt-1">
+                      ⚠️ Security: Consider adding a VirusTotal scan URL for this
+                      download link.
+                    </p>
+                  )}
+                  {urlErrors.downloadLink && (
+                    <p className="text-xs text-red-400 mt-1">
+                      {urlErrors.downloadLink}
+                    </p>
+                  )}
+                  {error.startsWith("Download links") && (
+                    <p className="text-xs text-red-400 mt-1">{error}</p>
+                  )}
+                  {formData.downloadLink && (
+                    <UrlSafetyIndicator
+                      url={formData.downloadLink}
+                      className="mt-1"
+                    />
+                  )}
+                </div>
+              )}
 
               <div>
                 <label htmlFor="game-purchaseLink" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
@@ -1345,35 +1391,37 @@ export default function AddGameDetailsModal({
                 )}
               </div>
 
-              <div>
-                <label htmlFor="game-virusTotalUrl" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
-                  VirusTotal URL
-                </label>
-                <input
-                  id="game-virusTotalUrl"
-                  type="url"
-                  value={formData.virusTotalUrl}
-                  onChange={(e) =>
-                    handleUrlChange("virusTotalUrl", e.target.value)
-                  }
-                  onBlur={(e) =>
-                    handleUrlBlur(
-                      "virusTotalUrl",
-                      e.target.value,
-                      "VirusTotal URL"
-                    )
-                  }
-                  className={`w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link ${
-                    urlErrors.virusTotalUrl ? "border border-red-500" : ""
-                  }`}
-                  placeholder="https://virustotal.com/..."
-                />
-                {urlErrors.virusTotalUrl && (
-                  <p className="text-xs text-red-400 mt-1">
-                    {urlErrors.virusTotalUrl}
-                  </p>
-                )}
-              </div>
+              {mode !== "suggest" && (
+                <div>
+                  <label htmlFor="game-virusTotalUrl" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+                    VirusTotal URL
+                  </label>
+                  <input
+                    id="game-virusTotalUrl"
+                    type="url"
+                    value={formData.virusTotalUrl}
+                    onChange={(e) =>
+                      handleUrlChange("virusTotalUrl", e.target.value)
+                    }
+                    onBlur={(e) =>
+                      handleUrlBlur(
+                        "virusTotalUrl",
+                        e.target.value,
+                        "VirusTotal URL"
+                      )
+                    }
+                    className={`w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link ${
+                      urlErrors.virusTotalUrl ? "border border-red-500" : ""
+                    }`}
+                    placeholder="https://virustotal.com/..."
+                  />
+                  {urlErrors.virusTotalUrl && (
+                    <p className="text-xs text-red-400 mt-1">
+                      {urlErrors.virusTotalUrl}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
@@ -1544,47 +1592,49 @@ export default function AddGameDetailsModal({
                     />
                   )}
                 </div>
-                <div>
-                  <label htmlFor="game-communityAlternativeDownloadLink" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
-                    Direct Download Link (Optional)
-                  </label>
-                  <input
-                    id="game-communityAlternativeDownloadLink"
-                    type="url"
-                    value={formData.communityAlternativeDownloadLink}
-                    onChange={(e) =>
-                      handleUrlChange("communityAlternativeDownloadLink", e.target.value)
-                    }
-                    onBlur={(e) =>
-                      handleUrlBlur(
-                        "communityAlternativeDownloadLink",
-                        e.target.value,
-                        "Community Alternative Download Link"
-                      )
-                    }
-                    placeholder="https://example.com/download"
-                    className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link border border-[rgb(var(--border-color))]"
-                  />
-                  <p className="text-gray-600 dark:text-[rgb(var(--text-secondary))] text-xs mt-1">
-                    Direct download link for the community alternative (if
-                    available)
-                  </p>
-                  <p className="text-xs text-yellow-600 dark:text-yellow-400 mt-1">
-                    ⚠️ Security: All download links are reviewed by admins.
-                    Malicious links will result in account bans.
-                  </p>
-                  {urlErrors.communityAlternativeDownloadLink && (
-                    <p className="text-xs text-red-400 mt-1">
-                      {urlErrors.communityAlternativeDownloadLink}
-                    </p>
-                  )}
-                  {formData.communityAlternativeDownloadLink && (
-                    <UrlSafetyIndicator
-                      url={formData.communityAlternativeDownloadLink}
-                      className="mt-1"
+                {mode !== "suggest" && (
+                  <div>
+                    <label htmlFor="game-communityAlternativeDownloadLink" className="block text-sm font-medium text-[rgb(var(--text-secondary))] mb-2">
+                      Direct Download Link (Optional)
+                    </label>
+                    <input
+                      id="game-communityAlternativeDownloadLink"
+                      type="url"
+                      value={formData.communityAlternativeDownloadLink}
+                      onChange={(e) =>
+                        handleUrlChange("communityAlternativeDownloadLink", e.target.value)
+                      }
+                      onBlur={(e) =>
+                        handleUrlBlur(
+                          "communityAlternativeDownloadLink",
+                          e.target.value,
+                          "Community Alternative Download Link"
+                        )
+                      }
+                      placeholder="https://example.com/download"
+                      className="w-full bg-[rgb(var(--bg-card-alt))] text-[rgb(var(--text-primary))] rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-link border border-[rgb(var(--border-color))]"
                     />
-                  )}
-                </div>
+                    <p className="text-gray-600 dark:text-[rgb(var(--text-secondary))] text-xs mt-1">
+                      Direct download link for the community alternative (if
+                      available)
+                    </p>
+                    <p className="text-xs text-yellow-600 dark:text-yellow-400 mt-1">
+                      ⚠️ Security: All download links are reviewed by admins.
+                      Malicious links will result in account bans.
+                    </p>
+                    {urlErrors.communityAlternativeDownloadLink && (
+                      <p className="text-xs text-red-400 mt-1">
+                        {urlErrors.communityAlternativeDownloadLink}
+                      </p>
+                    )}
+                    {formData.communityAlternativeDownloadLink && (
+                      <UrlSafetyIndicator
+                        url={formData.communityAlternativeDownloadLink}
+                        className="mt-1"
+                      />
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1650,6 +1700,14 @@ export default function AddGameDetailsModal({
           </div>
           )}
 
+          {translation.drafts && (
+            <TranslationReview
+              drafts={translation.drafts}
+              onLanguage={translation.changeLanguage}
+              onEnglish={(index, english) => translation.update(index, { english })}
+            />
+          )}
+
           {/* Action Buttons */}
           <div className="sticky bottom-0 z-10 -mx-6 -mb-6 border-t border-[rgb(var(--border-color))] bg-[rgb(var(--bg-card))] px-6 py-4">
             {confirmDiscard ? (
@@ -1696,7 +1754,9 @@ export default function AddGameDetailsModal({
                   {mode === "suggest"
                     ? isSubmitting
                       ? "Submitting..."
-                      : "Submit for Review"
+                      : translation.drafts
+                        ? "Confirm and submit"
+                        : "Submit for Review"
                     : isSubmitting
                       ? "Saving..."
                       : mode === "add"

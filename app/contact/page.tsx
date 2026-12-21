@@ -14,6 +14,7 @@ import { Game } from "@/data/games";
 import { safeLog } from "@/lib/security";
 
 const HUB_DISCORD = "https://discord.gg/PR75T8xMWS";
+const OPENLIVE_DISCORD = "https://discord.gg/b5agF93KZ6";
 /** Always shown first, in its own spot */
 const FEATURED_SLUG = "shadowrun";
 
@@ -113,6 +114,15 @@ export default function Contact() {
             className="font-medium text-link underline underline-offset-2 hover:text-link-hover"
           >
             Join our Discord
+          </a>
+          . Following OpenLIVE?{" "}
+          <a
+            href={OPENLIVE_DISCORD}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-link underline underline-offset-2 hover:text-link-hover"
+          >
+            Join the OpenLIVE Discord
           </a>
           .
         </p>

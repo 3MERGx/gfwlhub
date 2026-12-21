@@ -1,5 +1,6 @@
 "use client";
 
+import TranslationNotes from "@/components/TranslationNotes";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter, usePathname } from "next/navigation";
@@ -964,6 +965,8 @@ function GameSubmissionsPage() {
                     </div>
                   );
                 })}
+
+                <TranslationNotes notes={selectedSubmission.translations} />
 
                 {selectedSubmission.submitterNotes ? (
                   <div className="review-field">

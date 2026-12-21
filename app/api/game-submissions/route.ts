@@ -9,6 +9,9 @@ import { triggerPusherEvent, PUSHER_EVENTS } from "@/lib/pusher-server";
 import { validateCSRFToken } from "@/lib/csrf";
 import { requireSession } from "@/lib/api-auth";
 import { isGameUpdateField, toObjectId } from "@/lib/mongo-sanitize";
+import { getLinkError } from "@/lib/link-detection";
+import { getContentError } from "@/lib/content-policy";
+import { sanitizeTranslationNotes } from "@/lib/translation-notes";
 
 // GET - Fetch all game submissions (for reviewers/admins)
 export async function GET(request: NextRequest) {
@@ -133,6 +136,7 @@ export async function GET(request: NextRequest) {
           supersededFields: doc.supersededFields || undefined,
           virusTotalScans: doc.virusTotalScans || undefined,
           submitterNotes: doc.submitterNotes,
+          translations: doc.translations || undefined,
           originalGameData: doc.originalGameData || null, // Use original game data from submission time
           currentGameData: currentGame || null, // Include current game for reference
           publishedByName: publishedByName,
@@ -333,6 +337,27 @@ export async function POST(request: NextRequest) {
       remasteredPlatform: originalGame.remasteredPlatform,
     } : null;
 
+    const translations = sanitizeTranslationNotes(body.translations);
+    const originalsError = getLinkError(
+      "The original text",
+      translations.map((note) => note.original),
+      [
+        sanitizedSubmitterNotes,
+        ...Object.values(sanitizedProposedData),
+        ...Object.values(originalGame ?? {}),
+      ].flat()
+    );
+    if (originalsError) {
+      return NextResponse.json({ error: originalsError }, { status: 400 });
+    }
+
+    const linkError =
+      getLinkError("Game title", sanitizedGameTitle, originalGame?.title) ||
+      getLinkError("Your notes", sanitizedSubmitterNotes);
+    if (linkError) {
+      return NextResponse.json({ error: linkError }, { status: 400 });
+    }
+
     // Reject when proposed data is effectively the same as current (normalized comparison)
     const { valuesAreEffectivelySame } = await import("@/lib/normalize-value");
     const noChangeFields: string[] = [];
@@ -356,6 +381,14 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+    // Only what would change, so a saved value can't block an unrelated edit
+    for (const [key, value] of Object.entries(filteredProposedData)) {
+      const contentError = getContentError(key, value, originalGame?.[key]);
+      if (contentError) {
+        return NextResponse.json({ error: contentError }, { status: 400 });
+      }
+    }
+
     const proposedDataAfterNoChangeFilter =
       noChangeFields.length > 0 ? filteredProposedData : sanitizedProposedData;
 
@@ -392,10 +425,17 @@ export async function POST(request: NextRequest) {
         ? `${existingSubmission.submitterNotes}\n\n--- Updated ---\n${sanitizedSubmitterNotes}`
         : sanitizedSubmitterNotes || existingSubmission.submitterNotes;
 
+      // Notes for fields sent again are replaced by the new ones.
+      const keptTranslations = sanitizeTranslationNotes(existingSubmission.translations).filter(
+        (note) =>
+          note.field === "submitterNotes" || !(note.field in proposedDataAfterNoChangeFilter)
+      );
+
       await submissionsCollection.updateOne(
         { _id: existingSubmission._id },
         {
           $set: {
+            translations: [...keptTranslations, ...translations],
             proposedData: finalProposedData,
             submitterNotes: finalSubmitterNotes,
             submittedAt: new Date(), // Update timestamp to reflect latest submission
@@ -418,6 +458,7 @@ export async function POST(request: NextRequest) {
         proposedData: finalProposedData,
         submitterNotes: finalSubmitterNotes,
         originalGameData: originalGameData, // Store original game data at submission time
+        translations,
       };
 
       const result = await submissionsCollection.insertOne(submission);

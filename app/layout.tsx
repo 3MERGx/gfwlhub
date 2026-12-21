@@ -4,8 +4,7 @@ import Header from "@/components/Header";
 import FooterWrapper from "@/components/FooterWrapper";
 import { Inter } from "next/font/google";
 import { ToastProvider } from "@/components/ui/toast-context";
-import { Analytics } from "@vercel/analytics/react";
-import { SpeedInsights } from "@vercel/speed-insights/next";
+import CookieConsent from "@/components/CookieConsent";
 import { Providers } from "@/components/Providers";
 import SessionExpirationWarning from "@/components/SessionExpirationWarning";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -106,8 +105,7 @@ export default function RootLayout({
               <Header />
               <main className="flex-1 flex flex-col">{children}</main>
               <FooterWrapper />
-              <SpeedInsights />
-              <Analytics />
+              <CookieConsent />
             </ToastProvider>
           </ErrorBoundary>
         </Providers>

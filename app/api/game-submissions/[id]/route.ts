@@ -13,11 +13,12 @@ import { revalidatePath } from "next/cache";
 import { revalidateGameDerivedPaths } from "@/lib/revalidate-game-derived-paths";
 import { validateCSRFToken } from "@/lib/csrf";
 import { triggerPusherEvent, PUSHER_EVENTS } from "@/lib/pusher-server";
-import type { UserRole } from "@/types/crowdsource";
+import type { AuditChange, UserRole } from "@/types/crowdsource";
 import { pickAllowedGameFields, toObjectId } from "@/lib/mongo-sanitize";
 import { removeApprovedFields } from "@/lib/submission-overlap";
 import { missingRequired } from "@/lib/game-completeness";
 import { validateDownloadLinkMatchesVirusTotalGui } from "@/lib/virustotal-download-consistency";
+import { getContentError } from "@/lib/content-policy";
 
 // PATCH - Review a game submission (approve/reject)
 export async function PATCH(
@@ -123,6 +124,13 @@ export async function PATCH(
       const currentGame = await gamesCollection.findOne({
         slug: submission.gameSlug,
       });
+      for (const [field, value] of Object.entries(updateData)) {
+        const contentError = getContentError(field, value, currentGame?.[field]);
+        if (contentError) {
+          return NextResponse.json({ error: contentError }, { status: 400 });
+        }
+      }
+
       const mergedData: Record<string, unknown> = {
         ...currentGame,
         ...updateData,
@@ -189,6 +197,16 @@ export async function PATCH(
     });
     const gameId =
       existingGame?._id?.toString() ?? submission.gameId ?? submission.gameSlug ?? sanitizedId;
+    // What each field held and what it becomes, so a change can be undone
+    const changes = Object.entries(updateData)
+      .filter(([field]) => field !== "readyToPublish")
+      .map(([field, newValue]) => ({
+        field,
+        oldValue: existingGame?.[field] ?? null,
+        newValue,
+      }))
+      .filter((c) => JSON.stringify(c.oldValue) !== JSON.stringify(c.newValue));
+
     await createAuditLog({
       gameId,
       gameSlug: submission.gameSlug,
@@ -196,6 +214,7 @@ export async function PATCH(
       field: "gameSubmission",
       oldValue: "pending",
       newValue: sanitizedStatus,
+      ...(changes.length > 0 ? { changes: changes as AuditChange[] } : {}),
       changedBy: session.user.id,
       changedByName: session.user.name || "Unknown",
       changedByRole: reviewerRole,

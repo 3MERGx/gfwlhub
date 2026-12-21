@@ -192,9 +192,6 @@ function HomeContent() {
               >
                 {contributeLabel}
               </Link>
-              <Link href="/leaderboard" className={LINK_CLASS}>
-                See top contributors
-              </Link>
             </div>
           </div>
         </section>

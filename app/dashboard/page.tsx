@@ -8,7 +8,6 @@ import {
   FaClock,
   FaChartBar,
   FaGamepad,
-  FaTrophy,
   FaQuestionCircle,
 } from "react-icons/fa";
 import Link from "next/link";
@@ -164,13 +163,6 @@ export default function AdminPanel() {
           </div>
 
           <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
-            <Link
-              href="/leaderboard"
-              className="text-[rgb(var(--text-secondary))] hover:text-link"
-            >
-              <FaTrophy className="inline mr-1.5 mb-0.5" size={12} />
-              Leaderboard
-            </Link>
             {isAdmin && (
               <>
                 <Link

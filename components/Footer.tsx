@@ -1,13 +1,15 @@
 import Link from "next/link";
 import { FaDiscord, FaReddit } from "react-icons/fa";
 import SupportStatusBar from "@/components/footer/SupportStatusBar";
+import { CookieSettingsButton } from "@/components/CookieConsent";
 
 const FOOTER_LINKS = [
   { href: "/supported-games", label: "Games" },
   { href: "/download", label: "Activation tool" },
   { href: "/faq", label: "FAQ" },
   { href: "/contact", label: "Communities" },
-  { href: "/leaderboard", label: "Leaderboard" },
+  { href: "/terms", label: "Terms" },
+  { href: "/privacy", label: "Privacy" },
 ] as const;
 
 const linkClass =
@@ -69,6 +71,9 @@ const Footer = () => {
                     </Link>
                   </li>
                 ))}
+                <li>
+                  <CookieSettingsButton className={linkClass} />
+                </li>
               </ul>
             </nav>
 
