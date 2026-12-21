@@ -15,23 +15,25 @@ const LIMITS = {
 
 const ENDPOINT = "https://api.cognitive.microsofttranslator.com/translate?api-version=3.0&to=en";
 
+// Only words that aren't also everyday words in another language, so "a", "in",
+// "is", "on", "to" and loanwords like "download" are deliberately left out.
 const ENGLISH_WORDS = new Set(
-  ("the and with this that you your for from are was be then when not should " +
-    "does doesn't it's its have has can cannot will would game file folder " +
-    "install run open click download wrong missing added updated correct works " +
-    "to of is it on in a an if or").split(" ")
+  ("the and with this that you your from are not should does doesn't it's its " +
+    "have cannot would when then after before into which there because " +
+    "wrong missing added updated works").split(" ")
 );
 
-/** True when a text is clearly English (or too small to tell), so isn't sent. */
+/**
+ * True when a text is clearly English, or has no letters, so isn't sent. When in
+ * doubt it's sent: the translator recognizes English and leaves it unchanged.
+ */
 export function skipsTranslation(text: string): boolean {
   const letters = text.match(/\p{L}/gu) ?? [];
   if (letters.length === 0) return true;
-  if (letters.some((letter) => !/\p{Script=Latin}/u.test(letter))) return false;
-  const words = text.toLowerCase().match(/[\p{L}']+/gu) ?? [];
-  if (words.length < 2) return true;
   if (letters.some((letter) => !/[a-z]/i.test(letter))) return false;
+  const words = text.toLowerCase().match(/[a-z']+/g) ?? [];
   const english = words.filter((word) => ENGLISH_WORDS.has(word)).length;
-  return english / words.length >= 0.3;
+  return english >= 2 && english / words.length >= 0.15;
 }
 
 interface UsageCounter {
